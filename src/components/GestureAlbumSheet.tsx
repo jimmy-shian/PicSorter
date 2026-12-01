@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
-  AccessibilityInfo, Alert, FlatList, KeyboardAvoidingView, Modal,
-  Pressable, StyleSheet, Text, TextInput, View,
+  AccessibilityInfo, Alert, type FlatList, KeyboardAvoidingView, Modal,
+  Pressable, StyleSheet, Text, View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useSQLiteContext } from 'expo-sqlite';
 import { getPref, setPref } from '@/lib/db';
-import { getAlbumEntries } from '@/lib/album-order';
+import { getAlbumEntries, type AlbumEntry } from '@/lib/album-order';
 import { saveGestureAlbumSettings } from '@/lib/gesture-album-storage';
 import { createTargetAlbum, listTargetAlbums } from '@/lib/media';
 import {
@@ -19,6 +19,8 @@ import { useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 import { AlbumSearch } from './AlbumSearch';
 import { AlbumManagerList } from './AlbumManagerList';
+import { GestureAlbumSelectPage } from './GestureAlbumSelectPage';
+import { CreateAlbumForm } from './CreateAlbumForm';
 
 const ACCENT = '#168BFF';
 
@@ -41,7 +43,11 @@ export function GestureAlbumSheet(props: Props) {
   const [draft, setDraft] = useState<GestureAlbumDraft | null>(null);
   const baseline = useRef('');
   const propsRef = useRef(props);
-  useLayoutEffect(() => { propsRef.current = props; });
+  const tRef = useRef(t);
+  useLayoutEffect(() => {
+    propsRef.current = props;
+    tRef.current = t;
+  });
   const [page, setPage] = useState<'select' | 'manage' | 'create'>('select');
   const [anchor, setAnchor] = useState(props.anchor);
   const [loading, setLoading] = useState(true);
@@ -52,7 +58,7 @@ export function GestureAlbumSheet(props: Props) {
   const [name, setName] = useState('');
   const [keyword, setKeyword] = useState('');
   const [retry, setRetry] = useState(0);
-  const list = useRef<FlatList>(null);
+  const list = useRef<FlatList<AlbumEntry>>(null);
   const notify = (message: string) => { setNotice(message); AccessibilityInfo.announceForAccessibility(message); };
 
   useEffect(() => {
@@ -76,7 +82,7 @@ export function GestureAlbumSheet(props: Props) {
         baseline.current = JSON.stringify(next);
         setDraft(next);
       } catch {
-        if (active) setLoadError(t('gestureAlbumSheet.errorLoad'));
+        if (active) setLoadError(tRef.current('gestureAlbumSheet.errorLoad'));
       } finally {
         if (active) setLoading(false);
       }
@@ -95,7 +101,7 @@ export function GestureAlbumSheet(props: Props) {
     let active = true;
     void (async () => {
       if (await getPref(db, 'has_seen_album_drag_hint', 'false') === 'true' || !active) return;
-      setNotice(t('gestureAlbumSheet.noticeDragHint'));
+      setNotice(tRef.current('gestureAlbumSheet.noticeDragHint'));
       await setPref(db, 'has_seen_album_drag_hint', 'true');
     })().catch(() => {});
     return () => { active = false; };
@@ -277,23 +283,12 @@ export function GestureAlbumSheet(props: Props) {
               </Pressable>
             </View>
           ) : page === 'create' ? (
-            <View style={styles.createBody}>
-              <TextInput
-                value={name}
-                onChangeText={setName}
-                autoFocus
-                editable={!saving}
-                placeholder={t('gestureAlbumSheet.inputPlaceholder')}
-                placeholderTextColor={muted}
-                accessibilityLabel={t('gestureAlbumSheet.inputAccessibility')}
-                style={[styles.input, { color: text, borderColor: border }]}
-                returnKeyType="done"
-                onSubmitEditing={() => void create()}
-              />
-              <Text style={[styles.subtitle, { color: muted, marginTop: 8 }]}>
-                {t('gestureAlbumSheet.createHint')}
-              </Text>
-            </View>
+            <CreateAlbumForm
+              value={name}
+              onChangeText={setName}
+              saving={saving}
+              onSubmit={() => void create()}
+            />
           ) : page === 'manage' && draft ? (
             <View style={styles.body}>
               <AlbumManagerList
@@ -323,72 +318,20 @@ export function GestureAlbumSheet(props: Props) {
               />
             </View>
           ) : (
-            <FlatList
-              ref={list}
-              key={anchor}
-              data={available}
-              keyExtractor={(entry) => entry.id}
-              style={styles.body}
-              contentContainerStyle={styles.listContent}
-              keyboardShouldPersistTaps="handled"
-              ListEmptyComponent={
-                <Text style={{ color: muted, paddingVertical: 24 }}>
-                  {query ? t('gestureAlbumSheet.emptySearch', { keyword: keyword.trim() }) : t('gestureAlbumSheet.emptyAll')}
-                </Text>
-              }
-              renderItem={({ item }) => {
-                const index = draft?.shortcutIds.indexOf(item.id) ?? -1;
-                const selected = anchor === 'up' ? draft?.upId === item.id : draft?.downId === item.id;
-                return (
-                  <Pressable
-                    disabled={saving}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
-                    accessibilityLabel={`${item.title}${anchor === 'down' && index >= 0 ? t('gestureAlbumSheet.shortcutPositionSuffix', { index: index + 1 }) : ''}`}
-                    style={[
-                      styles.albumRow,
-                      {
-                        backgroundColor: selected ? '#168bff1c' : card,
-                        borderColor: selected ? ACCENT : border,
-                        borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
-                      },
-                    ]}
-                    onPress={() => {
-                      if (!draft) return;
-                      if (anchor === 'up') setDraft({ ...draft, upId: item.id });
-                      else setDraft({ ...draft, downId: item.id });
-                    }}>
-                    <View style={styles.albumName}>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: selected ? (anchor === 'up' ? ACCENT : text) : text,
-                          fontSize: 14.5,
-                          fontWeight: selected ? '600' : '400',
-                        }}>
-                        {item.title}
-                      </Text>
-                    </View>
-                    <Text
-                      style={{
-                        width: 22,
-                        color: selected ? ACCENT : 'transparent',
-                        fontSize: 16,
-                        textAlign: 'center',
-                        fontWeight: '700',
-                      }}>
-                      ✓
-                    </Text>
-                    {/* 上滑不用快捷設定，僅下滑且已被設為快捷時顯示標籤 */}
-                    {anchor === 'down' && index >= 0 && (
-                      <View style={[styles.shortcutBadge, { borderColor: ACCENT }]}>
-                        <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={{ color: text, fontSize: 11, fontWeight: '700' }}>
-                          {index + 1}
-                        </Text>
-                      </View>
-                    )}
-                  </Pressable>
-                );
+            <GestureAlbumSelectPage
+              listRef={list}
+              anchor={anchor}
+              available={available}
+              upId={draft?.upId ?? null}
+              downId={draft?.downId ?? null}
+              shortcutIds={draft?.shortcutIds ?? []}
+              query={query}
+              keyword={keyword}
+              saving={saving}
+              onSelect={(albumId) => {
+                if (!draft) return;
+                if (anchor === 'up') setDraft({ ...draft, upId: albumId });
+                else setDraft({ ...draft, downId: albumId });
               }}
             />
           )}
@@ -451,33 +394,10 @@ const styles = StyleSheet.create({
   segment: { flex: 1, minHeight: 36, paddingVertical: 6, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   status: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   body: { flex: 1, minHeight: 0, marginHorizontal: 16 },
-  listContent: { paddingVertical: 4, gap: 6, paddingBottom: 16 },
-  albumRow: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    gap: 8,
-  },
-  albumName: { flex: 1, minWidth: 0 },
   footer: { flexShrink: 0, borderTopWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, paddingTop: 10, gap: 10 },
   footerActions: { flexDirection: 'row', alignItems: 'stretch', gap: 10 },
-  shortcutBadge: {
-    borderWidth: 1,
-    borderRadius: 8,
-    minWidth: 24,
-    height: 22,
-    paddingHorizontal: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#168bff18',
-  },
   secondary: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, justifyContent: 'center', alignItems: 'center' },
   primary: { minHeight: 44, paddingVertical: 10, borderRadius: 12, justifyContent: 'center', alignItems: 'center' },
   snackbar: { borderRadius: 12, padding: 12 },
   empty: { flex: 1, padding: 20, justifyContent: 'center', alignItems: 'center', gap: 16 },
-  createBody: { flex: 1, paddingHorizontal: 20, paddingTop: 10 },
-  input: { borderWidth: 1, borderRadius: 14, minHeight: 48, padding: 12, fontSize: 16 },
 });

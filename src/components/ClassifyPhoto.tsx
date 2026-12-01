@@ -1,7 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { Image as RNImage, PixelRatio, StyleSheet, Text, View } from 'react-native';
-import { Image } from 'expo-image';
-import { useVideoPlayer, VideoView } from 'expo-video';
+import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
@@ -17,10 +15,8 @@ import { useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 import type { ClassifyItem, GestureAction, GestureSettings } from '@/types';
 import { ArrowCircle } from '@/components/GestureIcons';
+import { MediaPreview, useMediaLoadStage } from '@/components/MediaPreview';
 import { openSystemPhotoViewer } from '@/lib/system-viewer';
-
-/** 渲染階段狀態，用於多層自癒備援 */
-type RenderStage = 'expo-primary' | 'expo-fallback' | 'native-primary' | 'native-fallback' | 'exhausted';
 
 /** 觸發門檻（px） */
 const UP_THRESHOLD = -85;
@@ -78,63 +74,7 @@ export function ClassifyPhoto({
   const { t } = useTranslation();
 
   const [area, setArea] = useState({ width: 0, height: 0 });
-  const [stageState, setStageState] = useState<{ id: string; stage: RenderStage }>({
-    id: '',
-    stage: 'expo-primary',
-  });
-
-  const stage = stageState.id === item?.assetId ? stageState.stage : 'expo-primary';
-
-  const activeUri = useMemo(() => {
-    if (!item) return '';
-    if (stage === 'expo-fallback' || stage === 'native-fallback') {
-      return item.fallbackUri || item.uri;
-    }
-    return item.uri;
-  }, [item, stage]);
-
-  const itemId = item?.assetId;
-  const fallbackUri = item?.fallbackUri;
-  const primaryUri = item?.uri;
-
-  /**
-   * 載入失敗多層自癒機制：
-   * 1. expo-primary 失敗 -> 嘗試 expo-fallback（例如切換 content:// 或 file://）。
-   * 2. expo-fallback 失敗（或無 fallbackUri）-> 切換到 native-primary（React Native 原生 Fresco 解碼引擎）。
-   * 3. native-primary 失敗 -> 切換到 native-fallback 或顯示失敗狀態。
-   * 4. native-fallback 失敗 -> 顯示失敗狀態，等待使用者點按重試。
-   */
-  const handleLoadError = useCallback((failedStage: RenderStage) => {
-    const id = itemId ?? '';
-    if (!id) return;
-    setStageState((prev) => {
-      const currentStage = prev.id === id ? prev.stage : 'expo-primary';
-      // 舊 URI 的延遲錯誤事件不可覆蓋目前階段。
-      if (currentStage !== failedStage) return prev;
-
-      const hasFallback = Boolean(fallbackUri && fallbackUri !== primaryUri);
-      let nextStage: RenderStage;
-      switch (currentStage) {
-        case 'expo-primary':
-          nextStage = hasFallback ? 'expo-fallback' : 'native-primary';
-          break;
-        case 'expo-fallback':
-          nextStage = 'native-primary';
-          break;
-        case 'native-primary':
-          nextStage = hasFallback ? 'native-fallback' : 'exhausted';
-          break;
-        default:
-          nextStage = 'exhausted';
-      }
-      return { id, stage: nextStage };
-    });
-  }, [itemId, fallbackUri, primaryUri]);
-
-  const retryLoad = useCallback(() => {
-    if (!itemId) return;
-    setStageState({ id: itemId, stage: 'expo-primary' });
-  }, [itemId]);
+  const { stage, activeUri, handleLoadError, retryLoad } = useMediaLoadStage(item);
 
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
@@ -145,19 +85,17 @@ export function ClassifyPhoto({
    * 縮放、雙擊、拖曳、全螢幕全部由系統檢視器原生處理，
    * App 不再自製縮放器（自製 pinch 在 Modal 內曾出現斷線與掉幀）。
    */
-  const openSystemViewer = useMemo(() => {
-    return async () => {
-      if (!item) return;
-      if (stage === 'exhausted') {
-        retryLoad();
-        return;
-      }
-      try {
-        await openSystemPhotoViewer(item.assetId, activeUri || item.uri, item.mediaType);
-      } catch (error) {
-        console.warn('Failed to open system photo viewer:', error);
-      }
-    };
+  const openSystemViewer = useCallback(async () => {
+    if (!item) return;
+    if (stage === 'exhausted') {
+      retryLoad();
+      return;
+    }
+    try {
+      await openSystemPhotoViewer(item.assetId, activeUri || item.uri, item.mediaType);
+    } catch (error) {
+      console.warn('Failed to open system photo viewer:', error);
+    }
   }, [item, activeUri, retryLoad, stage]);
 
   const handleRight = useMemo(() => {
@@ -176,35 +114,37 @@ export function ClassifyPhoto({
     finally { snapBack(tx, ty); lock.value = false; onDragCancel(); }
   }, [onSwipeUp, onSwipeDown, handleRight, onSwipeLeft, onError, tx, ty, lock, onDragCancel]);
 
-  const dispatchAction = useCallback((action: GestureAction, flyX: number, flyY: number) => {
-    if (action === 'none') { snapBack(tx, ty); return; }
-    if (action === 'album' && !canSwipeUp) { snapBack(tx, ty); onNeedTarget(); return; }
+  const dispatchAction = useCallback((action: GestureAction, flyX: number, flyY: number): boolean => {
+    if (action === 'none') { snapBack(tx, ty); return false; }
+    if (action === 'album' && !canSwipeUp) { snapBack(tx, ty); onNeedTarget(); return false; }
     lock.value = true;
     tx.value = withTiming(flyX, { duration: 220 });
     ty.value = withTiming(flyY, { duration: 220 }, (done) => {
       if (done) runOnJS(completeSwipe)(action);
+      else lock.value = false;
     });
+    return true;
   }, [canSwipeUp, onNeedTarget, completeSwipe, lock, tx, ty]);
 
   const handleDropOrSwipeDown = useCallback(
     async ({ x, y, dy, vy, horizontal }: { x: number; y: number; dy: number; vy: number; horizontal: boolean }) => {
+      let keepLocked = false;
       try {
         const dropped = await onDrop({ x, y });
         if (dropped) {
+          keepLocked = true;
           // 成功放入相簿：執行動畫縮小入庫
           tx.value = withTiming(0, { duration: 140 });
           ty.value = withTiming(FLY_DISTANCE, { duration: 180 }, (done) => {
-            if (done) {
-              lock.value = false;
-              snapBack(tx, ty);
-            }
+            lock.value = false;
+            if (done) snapBack(tx, ty);
           });
           return;
         }
 
         // 未命中相簿：檢查是否符合快速向下滑動手勢
         if (!horizontal && dy > 0 && (dy > DOWN_THRESHOLD || (vy > 900 && dy > 40))) {
-          dispatchAction(gestureSettings.down, 0, FLY_DISTANCE);
+          keepLocked = dispatchAction(gestureSettings.down, 0, FLY_DISTANCE);
           return;
         }
 
@@ -214,7 +154,7 @@ export function ClassifyPhoto({
         onError();
         snapBack(tx, ty);
       } finally {
-        lock.value = false;
+        if (!keepLocked) lock.value = false;
         onDragCancel();
       }
     },
@@ -381,57 +321,16 @@ export function ClassifyPhoto({
     }
   };
 
-  const formatDuration = (ms?: number) => {
-    if (!ms || ms <= 0) return '';
-    const totalSecs = Math.round(ms / 1000);
-    const mins = Math.floor(totalSecs / 60);
-    const secs = totalSecs % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  const pixelRatio = Math.min(PixelRatio.get(), 2);
-  const sampleW = Math.max(1, Math.round(w * pixelRatio));
-  const sampleH = Math.max(1, Math.round(h * pixelRatio));
-  const isNativeFallback = stage === 'native-primary' || stage === 'native-fallback';
-
   const body = (
     <Animated.View style={[styles.card, { width: w, height: h }, cardStyle]}>
-      {item.mediaType === 'video' ? (
-        <VideoPreview uri={activeUri} width={w} height={h} controls={false} />
-      ) : stage === 'exhausted' ? (
-        <View style={[styles.loadFailed, { width: w, height: h, backgroundColor: bg }]}>
-          <Text style={{ color: muted, textAlign: 'center' }}>{t('classifyPhoto.loadFailed')}</Text>
-        </View>
-      ) : isNativeFallback ? (
-        <RNImage
-          key={`native-${item.assetId}:${activeUri}:${stage}`}
-          source={{ uri: activeUri }}
-          style={{ width: w, height: h, borderRadius: 12 }}
-          resizeMode="contain"
-          onError={() => handleLoadError(stage)}
-        />
-      ) : (
-        <Image
-          key={`expo-${item.assetId}:${activeUri}:${stage}`}
-          source={{
-            uri: activeUri,
-            width: sampleW,
-            height: sampleH,
-          }}
-          style={{ width: w, height: h, borderRadius: 12 }}
-          contentFit="contain"
-          priority="high"
-          transition={0}
-          recyclingKey={`${item.assetId}:${activeUri}:${stage}`}
-          cachePolicy="memory-disk"
-          onError={() => handleLoadError(stage)}
-        />
-      )}
-      {item.mediaType === 'video' ? (
-        <View style={styles.videoBadge}>
-          <Text style={styles.videoBadgeText}>{t('common.videoBadge')}{item.duration ? ` ${formatDuration(item.duration)}` : ''}</Text>
-        </View>
-      ) : null}
+      <MediaPreview
+        item={item}
+        width={w}
+        height={h}
+        stage={stage}
+        activeUri={activeUri}
+        onLoadError={handleLoadError}
+      />
     </Animated.View>
   );
 
@@ -489,15 +388,6 @@ export function ClassifyPhoto({
   );
 }
 
-function VideoPreview({ uri, width, height, controls }: { uri: string; width: number; height: number; controls: boolean }) {
-  const player = useVideoPlayer(uri, (p) => {
-    p.loop = true;
-    p.muted = true;
-    p.play();
-  });
-  return <VideoView player={player} style={{ width, height, borderRadius: 12 }} contentFit="contain" nativeControls={controls} />;
-}
-
 const styles = StyleSheet.create({
   wrap: { flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center' },
   touchArea: {
@@ -511,23 +401,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.001)',
   },
   card: { alignItems: 'center', justifyContent: 'center' },
-  videoBadge: {
-    position: 'absolute',
-    top: 12,
-    left: 12,
-    backgroundColor: 'rgba(0,0,0,0.65)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    zIndex: 5,
-  },
-  videoBadgeText: {
-    color: '#ffffff',
-    fontSize: 12,
-    fontWeight: '700',
-  },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 280 },
-  loadFailed: { alignItems: 'center', justifyContent: 'center', borderRadius: 12, padding: 24 },
   unifiedTopHint: {
     borderColor: '#fafaf9',
     maxWidth: '94%',
