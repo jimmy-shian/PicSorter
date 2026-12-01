@@ -454,7 +454,7 @@
   },
   "milestoneAd": {
     "title": "정리 마일스톤",
-    "countLine": "누적 {{count}}장 정리",
+    "countLine": "이번 정리 {{count}}장",
     "googleSponsor": "Google 광고 스폰서"
   },
   "targetAlbumSheet": {

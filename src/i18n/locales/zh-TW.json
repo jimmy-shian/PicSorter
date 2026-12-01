@@ -454,7 +454,7 @@
   },
   "milestoneAd": {
     "title": "整理里程碑",
-    "countLine": "累計整理 {{count}} 張",
+    "countLine": "本次已整理 {{count}} 張",
     "googleSponsor": "Google 廣告贊助託播"
   },
   "targetAlbumSheet": {

@@ -454,7 +454,7 @@
   },
   "milestoneAd": {
     "title": "整理マイルストーン",
-    "countLine": "累計{{count}}枚を整理",
+    "countLine": "今回{{count}}枚を整理",
     "googleSponsor": "Google広告スポンサー"
   },
   "targetAlbumSheet": {

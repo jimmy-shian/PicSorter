@@ -177,7 +177,9 @@ export async function finishSession(db: SQLite.SQLiteDatabase, id: string): Prom
 
 /** 設定頁「清除整理紀錄」：清掉工作與決定，保留相簿排序與偏好 */
 export async function clearAllRecords(db: SQLite.SQLiteDatabase): Promise<void> {
-  await db.execAsync('DELETE FROM decisions; DELETE FROM sessions;');
+  await db.execAsync(
+    "DELETE FROM decisions; DELETE FROM sessions; DELETE FROM prefs WHERE key IN ('milestone_session_watermarks', 'milestone_sorted_total', 'milestone_since_last_ad');",
+  );
 }
 
 export async function getPref(db: SQLite.SQLiteDatabase, key: string, defaultValue: string = ''): Promise<string> {
