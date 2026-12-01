@@ -56,6 +56,9 @@ module.exports = {
     },
     plugins: [
       './plugins/with-release-signing',
+      './plugins/with-r8-release',
+      './plugins/with-edge-to-edge-compat',
+      './plugins/with-optional-portrait-feature',
       [
         'react-native-google-mobile-ads',
         {
