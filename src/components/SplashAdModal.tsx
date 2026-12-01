@@ -1,24 +1,18 @@
-import { useAdBypass } from '../lib/ad-bypass';
+import { useTimedNativeAd } from '@/hooks/useTimedNativeAd';
 import { useTheme } from '../lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 import { AdErrorBoundary } from './AdErrorBoundary';
 import { ArrowCircle } from './GestureIcons';
 import { NativeAdCard } from './NativeAdCard';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React from 'react';
 import { View, Text, StyleSheet, Modal, Pressable } from 'react-native';
-import { useNativeAd } from 'react-native-google-mobile-ads';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import adConfig from '../../admob-config.json';
 
 interface SplashAdModalProps {
   visible: boolean;
   onClose: () => void;
 }
-
-/** 統一倒數長度（秒） */
-const AD_DURATION = 5;
-/** 後門略過：5 秒內累計 5 次點擊 */
-const BACKDOOR_WINDOW = 5000;
-const BACKDOOR_CLICKS = 5;
 
 export function SplashAdModal({ visible, onClose }: SplashAdModalProps) {
   if (!visible) return null;
@@ -42,94 +36,39 @@ export function SplashAdModal({ visible, onClose }: SplashAdModalProps) {
  * 若仍是「應用程式開放」單元，會一直 no-fill（畫面只顯示設計佔位）。
  */
 function SplashAdContent({ visible, onClose }: SplashAdModalProps) {
-  const { bypassed, ready, enableBypass } = useAdBypass();
   const { bg, card, text, muted, accent, border } = useTheme();
   const { t } = useTranslation();
-  const [countdown, setCountdown] = useState(AD_DURATION);
-  const [loadWaitTimedOut, setLoadWaitTimedOut] = useState(false);
-  const clickTimestampsRef = useRef<number[]>([]);
-  const closedRef = useRef(false);
-  const onCloseRef = useRef(onClose);
-
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  const closeOnce = useCallback(() => {
-    if (closedRef.current) return;
-    closedRef.current = true;
-    onCloseRef.current();
-  }, []);
-
-  const splashAdUnitId = adConfig.units.splash;
-  const hasNativeUnit =
-    typeof splashAdUnitId === 'string' && splashAdUnitId.startsWith('ca-app-pub-');
-
-  const { status, nativeAd } = useNativeAd({
-    adUnitId: hasNativeUnit ? (splashAdUnitId as string) : null,
-    autoLoad: ready && !bypassed && visible,
+  const insets = useSafeAreaInsets();
+  const {
+    bypassed,
+    status,
+    nativeAd,
+    showNative,
+    countdown,
+    durationSeconds,
+    handleBackdoorTap,
+  } = useTimedNativeAd({
+    adUnitId: adConfig.units.splash,
+    visible,
+    onClose,
+    preload: false,
   });
-
-  // 後門略過：5 秒內累計 5 次點擊（頂列 / 照片卡）
-  const handleBackdoorTap = async () => {
-    const now = Date.now();
-    const recent = [...clickTimestampsRef.current.filter((t) => now - t <= BACKDOOR_WINDOW), now];
-    clickTimestampsRef.current = recent;
-
-    if (recent.length >= BACKDOOR_CLICKS) {
-      try {
-        await enableBypass();
-      } catch (error) {
-        console.warn('Failed to persist ad bypass preference:', error);
-      } finally {
-        closeOnce();
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (!ready || !visible || bypassed || status !== 'loading') return;
-    const timer = setTimeout(() => setLoadWaitTimedOut(true), 3000);
-    return () => clearTimeout(timer);
-  }, [ready, visible, bypassed, status]);
-
-  const canStartCountdown = ready && visible && !bypassed && (status !== 'loading' || loadWaitTimedOut);
-
-  useEffect(() => {
-    if (!ready) return;
-    if (!visible || bypassed) {
-      if (bypassed && visible) closeOnce();
-      return;
-    }
-    if (!canStartCountdown) return;
-
-    let active = true;
-    let remaining = AD_DURATION;
-    const timer = setInterval(() => {
-      remaining -= 1;
-      if (active) {
-        setCountdown(Math.max(0, remaining));
-      }
-      if (remaining <= 0) {
-        clearInterval(timer);
-        // 廣告渲染在版位內（非全螢幕蓋版），倒數結束由程式關閉；no-fill 也一樣
-        if (active) closeOnce();
-      }
-    }, 1000);
-
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [visible, closeOnce, ready, bypassed, canStartCountdown]);
 
   if (bypassed || !visible) return null;
 
-  const showNative = status === 'loaded' && nativeAd !== null;
-
   return (
     <Modal visible={visible} animationType="fade" transparent={false} statusBarTranslucent>
-      <View style={[styles.container, { backgroundColor: bg }]}>
+      <View
+        style={[
+          styles.container,
+          {
+            backgroundColor: bg,
+            paddingTop: Math.max(insets.top, 16) + 12,
+            paddingBottom: Math.max(insets.bottom, 16) + 12,
+            paddingLeft: Math.max(insets.left, 20),
+            paddingRight: Math.max(insets.right, 20),
+          },
+        ]}>
         {/* 頂列：App 識別 + 倒數膠囊 */}
         <View style={styles.topBar}>
           <Pressable
@@ -153,7 +92,7 @@ function SplashAdContent({ visible, onClose }: SplashAdModalProps) {
 
         {/* 頂部倒數進度條（= App 的細進度條語言） */}
         <View style={[styles.progressTrack, { backgroundColor: border }]}>
-          <View style={[styles.progressFill, { backgroundColor: accent, width: `${(countdown / AD_DURATION) * 100}%` }]} />
+          <View style={[styles.progressFill, { backgroundColor: accent, width: `${(countdown / durationSeconds) * 100}%` }]} />
         </View>
 
         {/* 照片卡：廣告素材渲染在照片本體位置，四周是 App 真實的手勢膠囊提示 */}
@@ -190,7 +129,6 @@ function SplashAdContent({ visible, onClose }: SplashAdModalProps) {
 
         {/* 底列 */}
         <View style={styles.bottomBar}>
-          <Text style={[styles.bottomNote, { color: muted }]}>{t('splashAd.tagline')}</Text>
           <Text style={[styles.studioSignature, { color: muted }]}>yesolve studio</Text>
         </View>
       </View>
@@ -202,9 +140,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 52,
-    paddingBottom: 28,
   },
   topBar: {
     flexDirection: 'row',
@@ -348,12 +283,7 @@ const styles = StyleSheet.create({
   },
   bottomBar: {
     alignItems: 'center',
-    gap: 4,
     paddingTop: 14,
-  },
-  bottomNote: {
-    fontSize: 11,
-    textAlign: 'center',
   },
   studioSignature: {
     fontSize: 11,

@@ -1,12 +1,11 @@
-import { useAdBypass } from '../lib/ad-bypass';
+import { useTimedNativeAd } from '@/hooks/useTimedNativeAd';
 import { useTheme } from '../lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 import { AdErrorBoundary } from './AdErrorBoundary';
 import { ArrowCircle } from './GestureIcons';
 import { NativeAdCard } from './NativeAdCard';
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useCallback } from 'react';
 import { View, Text, StyleSheet, Modal, Pressable } from 'react-native';
-import { useNativeAd } from 'react-native-google-mobile-ads';
 import adConfig from '../../admob-config.json';
 
 interface MilestoneAdModalProps {
@@ -14,12 +13,6 @@ interface MilestoneAdModalProps {
   sortedCount: number;
   onClose: () => void;
 }
-
-/** 統一倒數長度（秒） */
-const AD_DURATION = 5;
-/** 後門略過：5 秒內累計 5 次點擊 */
-const BACKDOOR_WINDOW = 5000;
-const BACKDOOR_CLICKS = 5;
 
 export function MilestoneAdModal(props: MilestoneAdModalProps) {
   const [cycle, setCycle] = useState(0);
@@ -48,89 +41,24 @@ export function MilestoneAdModal(props: MilestoneAdModalProps) {
  * 原生進階單元只能用 NativeAd 請求，用 InterstitialAd 請求會一直 no-fill。
  */
 function MilestoneAdContent({ visible, sortedCount, onClose }: MilestoneAdModalProps) {
-  const { bypassed, ready, enableBypass } = useAdBypass();
   const { dark, bg, card, text, muted, accent, border } = useTheme();
   const { t } = useTranslation();
-  const [countdown, setCountdown] = useState(AD_DURATION);
-  const [loadWaitTimedOut, setLoadWaitTimedOut] = useState(false);
-  const clickTimestampsRef = useRef<number[]>([]);
-  const closedRef = useRef(false);
-  const onCloseRef = useRef(onClose);
-
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  const closeOnce = useCallback(() => {
-    if (closedRef.current) return;
-    closedRef.current = true;
-    onCloseRef.current();
-  }, []);
-
-  const milestoneAdUnitId = adConfig.units.milestone;
-  const hasNativeUnit = typeof milestoneAdUnitId === 'string' && milestoneAdUnitId.startsWith('ca-app-pub-');
-
-  const { status, nativeAd } = useNativeAd({
-    adUnitId: hasNativeUnit ? (milestoneAdUnitId as string) : null,
-    autoLoad: ready && !bypassed,
+  const {
+    bypassed,
+    status,
+    nativeAd,
+    showNative,
+    countdown,
+    durationSeconds,
+    handleBackdoorTap,
+  } = useTimedNativeAd({
+    adUnitId: adConfig.units.milestone,
+    visible,
+    onClose,
+    preload: true,
   });
 
-  // 後門略過：5 秒內累計 5 次點擊
-  const handleBackdoorTap = async () => {
-    const now = Date.now();
-    const recent = [...clickTimestampsRef.current.filter((t) => now - t <= BACKDOOR_WINDOW), now];
-    clickTimestampsRef.current = recent;
-
-    if (recent.length >= BACKDOOR_CLICKS) {
-      try {
-        await enableBypass();
-      } catch (error) {
-        console.warn('Failed to persist ad bypass preference:', error);
-      } finally {
-        closeOnce();
-      }
-    }
-  };
-
-  useEffect(() => {
-    if (!ready || !visible || bypassed || status !== 'loading') return;
-    const timer = setTimeout(() => setLoadWaitTimedOut(true), 3000);
-    return () => clearTimeout(timer);
-  }, [ready, visible, bypassed, status]);
-
-  const canStartCountdown = ready && visible && !bypassed && (status !== 'loading' || loadWaitTimedOut);
-
-  useEffect(() => {
-    if (!ready) return;
-    if (!visible || bypassed) {
-      if (bypassed && visible) closeOnce();
-      return;
-    }
-    if (!canStartCountdown) return;
-
-    let active = true;
-    let remaining = AD_DURATION;
-    const timer = setInterval(() => {
-      remaining -= 1;
-      if (active) {
-        setCountdown(Math.max(0, remaining));
-      }
-      if (remaining <= 0) {
-        clearInterval(timer);
-        // 原生廣告渲染在版位內，倒數結束直接關閉；沒回填（no-fill）也一樣關閉
-        if (active) closeOnce();
-      }
-    }, 1000);
-
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [visible, closeOnce, ready, bypassed, canStartCountdown]);
-
   if (!visible || bypassed) return null;
-
-  const showNative = status === 'loaded' && nativeAd !== null;
 
   return (
     <Modal visible={visible} animationType="fade" transparent>
@@ -158,7 +86,7 @@ function MilestoneAdContent({ visible, sortedCount, onClose }: MilestoneAdModalP
 
           {/* 進度條 */}
           <View style={[styles.progressTrack, { backgroundColor: border }]}>
-            <View style={[styles.progressFill, { backgroundColor: accent, width: `${(countdown / AD_DURATION) * 100}%` }]} />
+            <View style={[styles.progressFill, { backgroundColor: accent, width: `${(countdown / durationSeconds) * 100}%` }]} />
           </View>
 
           {/* 原生進階廣告：素材渲染在「照片本體」位置 */}
