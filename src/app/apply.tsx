@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useSession } from '@/lib/session-context';
+import { usePreferences } from '@/lib/preferences-context';
 import { useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 import i18n from '@/i18n';
@@ -34,6 +35,7 @@ function trashDoneCopy(): string {
 export default function ApplyScreen() {
   const { bg, text, muted, border, card, danger } = useTheme();
   const session = useSession();
+  const { confirmBeforeTrash, updateConfirmBeforeTrash } = usePreferences();
   const db = useSQLiteContext();
   const { t } = useTranslation();
   const [stage, setStage] = useState<Stage>('confirm');
@@ -70,13 +72,13 @@ export default function ApplyScreen() {
   }, [db, sessionId]);
 
   const requestTrashConfirm = useCallback((count: number): Promise<'trash' | 'permanent' | 'skip'> => {
-    if (!session.confirmBeforeTrash && (Platform.OS === 'ios' || isSystemTrashAvailable())) return Promise.resolve('trash');
+    if (!confirmBeforeTrash && (Platform.OS === 'ios' || isSystemTrashAvailable())) return Promise.resolve('trash');
     setDontAsk(false);
     return new Promise((resolve) => {
       trashResolver.current = resolve;
       setTrashDialog({ step: 'first', count });
     });
-  }, [session.confirmBeforeTrash]);
+  }, [confirmBeforeTrash]);
 
   const resolveTrash = useCallback((v: 'trash' | 'permanent' | 'skip') => {
     setTrashDialog(null);
@@ -102,7 +104,7 @@ export default function ApplyScreen() {
         requestTrashConfirm,
       });
       if (r.appliedTrash > 0 && rememberTrash.current) {
-        try { await session.updateConfirmBeforeTrash(false); }
+        try { await updateConfirmBeforeTrash(false); }
         catch { setPreferenceError(true); }
       }
       setResult(r);
@@ -111,7 +113,7 @@ export default function ApplyScreen() {
     } finally {
       setBusy(false);
     }
-  }, [sessionId, busy, session, requestTrashConfirm, refreshSummary]);
+  }, [sessionId, busy, session, requestTrashConfirm, refreshSummary, updateConfirmBeforeTrash]);
 
   const handleRetry = useCallback(() => {
     setResult(null);

@@ -1,16 +1,18 @@
 import { MilestoneAdModal } from '@/components/MilestoneAdModal';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import { AssetAlbumsModal } from '@/components/AssetAlbumsModal';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Linking from 'expo-linking';
 import { presentPermissionsPicker, usePermissions } from 'expo-media-library';
-import { useSQLiteContext } from 'expo-sqlite';
-import { getPref, setPref } from '@/lib/db';
+import { useMilestoneTracker } from '@/hooks/useMilestoneTracker';
+import { usePreferences } from '@/lib/preferences-context';
+import { useTargets } from '@/lib/targets-context';
 import { useSession } from '@/lib/session-context';
 import { useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
-import { getAssetAlbumTitles, isLimitedAccess } from '@/lib/media';
+import { isLimitedAccess } from '@/lib/media';
 import { SourceAlbumPicker } from '@/components/SourceAlbumPicker';
 import { ClassifyPhoto } from '@/components/ClassifyPhoto';
 import { AlbumBar, type AlbumBarHandle } from '@/components/AlbumBar';
@@ -39,7 +41,7 @@ export default function ClassifyScreen() {
       : windowWidth - insets.left - insets.right >= 240 * fontScale;
   const [screenHeight, setScreenHeight] = useState(windowHeight);
   const bottomLimit = Math.floor(Math.max(0, screenHeight - insets.top - insets.bottom) * 0.25);
-  const bottomControls = useRef<View>(null);
+  const bottomControls = useRef<ComponentRef<typeof View>>(null);
   const [permission, requestPermission, getPermission] = usePermissions();
   const [pickerVisible, setPickerVisible] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -64,71 +66,10 @@ export default function ClassifyScreen() {
   const moveDrag = useCallback((point: { x: number; y: number }) => albumBar.current?.setPointer(point), []);
   const [emptyFinishVisible, setEmptyFinishVisible] = useState(false);
   const [inspectVisible, setInspectVisible] = useState(false);
-  const [inspectLoading, setInspectLoading] = useState(false);
-  const [inspectAlbums, setInspectAlbums] = useState<string[]>([]);
-  const db = useSQLiteContext();
   const session = useSession();
-  const [sortedCount, setSortedCount] = useState(0);
-  const sortedCountRef = useRef(0);
-  const sinceLastAdRef = useRef(0);
-  const [milestoneVisible, setMilestoneVisible] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    void Promise.all([
-      getPref(db, 'milestone_sorted_total', '0'),
-      getPref(db, 'milestone_since_last_ad', '0'),
-    ])
-      .then(([rawTotal, rawSince]) => {
-        if (!active) return;
-        const parsedTotal = parseInt(rawTotal, 10);
-        const total = Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : 0;
-        const parsedSince = parseInt(rawSince, 10);
-        const sinceLast = Number.isFinite(parsedSince) && parsedSince >= 0 ? parsedSince : 0;
-        const syncedTotal = Math.max(total, session.processedCount);
-        sortedCountRef.current = syncedTotal;
-        sinceLastAdRef.current = sinceLast;
-        setSortedCount(syncedTotal);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-    // 啟動時從 DB 載入累計數即可，後續由下方 processedCount 同步與 incrementCount 維護
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [db]);
-
-  useEffect(() => {
-    if (session.processedCount > sortedCountRef.current) {
-      sortedCountRef.current = session.processedCount;
-    }
-  }, [session.processedCount]);
-
-  const incrementCount = useCallback(() => {
-    const nextTotal = Math.max(sortedCountRef.current + 1, session.processedCount + 1);
-    const nextSinceLast = sinceLastAdRef.current + 1;
-    const sessionNext = session.processedCount + 1;
-    sortedCountRef.current = nextTotal;
-
-    if (nextSinceLast >= 50 || (sessionNext > 0 && sessionNext % 50 === 0 && nextSinceLast >= 1)) {
-      sinceLastAdRef.current = 0;
-      const displayCount = sessionNext > 0 && sessionNext % 50 === 0 ? sessionNext : nextTotal;
-      setSortedCount(displayCount);
-      setMilestoneVisible(true);
-      void Promise.all([
-        setPref(db, 'milestone_sorted_total', String(nextTotal)),
-        setPref(db, 'milestone_since_last_ad', '0'),
-      ]).catch(() => {});
-      return;
-    }
-
-    sinceLastAdRef.current = nextSinceLast;
-    setSortedCount(nextTotal);
-    void Promise.all([
-      setPref(db, 'milestone_sorted_total', String(nextTotal)),
-      setPref(db, 'milestone_since_last_ad', String(nextSinceLast)),
-    ]).catch(() => {});
-  }, [db, session.processedCount]);
+  const { targets, selectedTargetId, downTargetId, shortcutIds, selectDownTarget, refreshTargets } = useTargets();
+  const { gestureSettings } = usePreferences();
+  const { sortedCount, milestoneVisible, dismissMilestone } = useMilestoneTracker(session.sessionId, session.processedCount);
 
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const appState = useRef(AppState.currentState);
@@ -232,7 +173,6 @@ export default function ClassifyScreen() {
           showNotice(t('home.classifyFailed'));
           return false;
         }
-        incrementCount();
         return true;
       }
       return false;
@@ -242,25 +182,13 @@ export default function ClassifyScreen() {
     } finally {
       finishDrag();
     }
-  }, [classifyToAlbum, finishDrag, incrementCount, showNotice, t]);
-  const quickLock = useRef(false);
-  const quickClassify = useCallback(async (id: string) => {
-    if (quickLock.current) return;
-    quickLock.current = true;
-    try {
-      const ok = await classifyToAlbum('album', id);
-      if (ok) incrementCount();
-      else showNotice(t('home.classifyFailed'));
-    }
-    catch { showNotice(t('home.classifyFailed')); }
-    finally { quickLock.current = false; }
-  }, [classifyToAlbum, incrementCount, showNotice, t]);
+  }, [classifyToAlbum, finishDrag, showNotice, t]);
   const gestureError = useCallback(() => showNotice(t('home.actionFailed')), [showNotice, t]);
   // 長按底部快捷晶片：頂部通知顯示完整相簿名稱（Pressable 長按後不會再觸發 onPress 分類）
   const showAlbumFullName = useCallback((id: string) => {
-    const album = session.targets.find((t) => t.id === id);
+    const album = targets.find((item) => item.id === id);
     if (album) showNotice(album.title.trim() || t('common.notSet'));
-  }, [session.targets, showNotice, t]);
+  }, [targets, showNotice, t]);
 
   // 從系統相片檢視器回來後，外部 App 可能已刪除目前照片。
   useEffect(() => {
@@ -290,46 +218,34 @@ export default function ClassifyScreen() {
 
   const handleSwipeUp = useCallback(async () => {
     const ok = await session.classifyCurrent('album');
-    if (ok) incrementCount();
     if (!ok) showNotice(t('home.classifyFailedRetry'));
-  }, [session, showNotice, incrementCount, t]);
+  }, [session, showNotice, t]);
 
   const handleTrash = useCallback(async () => {
     const ok = await session.classifyCurrent('trash');
-    if (ok) incrementCount();
     if (!ok) showNotice(t('home.markFailed'));
-  }, [session, showNotice, incrementCount, t]);
+  }, [session, showNotice, t]);
 
   const handleSkip = useCallback(async () => {
     const ok = await session.skipCurrent();
-    if (ok) incrementCount();
     if (!ok) showNotice(t('home.noMorePhotos'));
-  }, [session, showNotice, incrementCount, t]);
+  }, [session, showNotice, t]);
 
   const handleSwipeDown = useCallback(async () => {
-    if (!session.downTargetId) {
+    if (!downTargetId) {
       showNotice(t('home.setDownTarget'));
       return;
     }
-    const title = session.targets.find((t) => t.id === session.downTargetId)?.title ?? '';
-    const ok = await session.classifyCurrent('album', session.downTargetId);
-    if (ok) incrementCount();
+    const title = targets.find((item) => item.id === downTargetId)?.title ?? '';
+    const ok = await session.classifyCurrent('album', downTargetId);
     if (ok) showNotice(t('home.addedToAlbum', { title }));
     else showNotice(t('home.classifyFailedRetry'));
-  }, [session, showNotice, incrementCount, t]);
+  }, [downTargetId, targets, session, showNotice, t]);
 
   const currentItem = session.current;
-  const handleInspect = useCallback(async () => {
+  const handleInspect = useCallback(() => {
     if (!currentItem) return;
     setInspectVisible(true);
-    setInspectLoading(true);
-    setInspectAlbums([]);
-    try {
-      const titles = await getAssetAlbumTitles(currentItem.assetId);
-      setInspectAlbums(titles);
-    } finally {
-      setInspectLoading(false);
-    }
   }, [currentItem]);
 
   const handleNeedTarget = useCallback(() => {
@@ -380,9 +296,9 @@ export default function ClassifyScreen() {
     );
   }
 
-  const selectedTitle = session.targets.find((t) => t.id === session.selectedTargetId)?.title ?? null;
-  const downTargetTitle = session.targets.find((t) => t.id === session.downTargetId)?.title ?? null;
-  const highlightAlbum = session.targets.find((t) => t.id === highlightId);
+  const selectedTitle = targets.find((item) => item.id === selectedTargetId)?.title ?? null;
+  const downTargetTitle = targets.find((item) => item.id === downTargetId)?.title ?? null;
+  const highlightAlbum = targets.find((item) => item.id === highlightId);
   const highlightTitle = highlightAlbum?.title ?? null;
 
   // P3：啟動恢復 gate。尚未就緒前不顯示照片，避免建出空白工作。
@@ -502,8 +418,8 @@ export default function ClassifyScreen() {
             item={session.current}
             targetTitle={selectedTitle}
             downTargetTitle={downTargetTitle}
-            canSwipeUp={session.selectedTargetId !== null}
-            gestureSettings={session.gestureSettings}
+            canSwipeUp={selectedTargetId !== null}
+            gestureSettings={gestureSettings}
             onSwipeUp={handleSwipeUp}
             onSwipeRight={handleTrash}
             onSwipeLeft={handleSkip}
@@ -548,7 +464,7 @@ export default function ClassifyScreen() {
           </Pressable>
           <View style={[styles.dockDivider, { backgroundColor: border }]} />
           <Pressable
-            onPress={() => void handleInspect()}
+            onPress={handleInspect}
             disabled={!currentItem}
             hitSlop={8}
             accessibilityLabel={t('home.accessibilityViewAlbum')}
@@ -565,15 +481,14 @@ export default function ClassifyScreen() {
       <AlbumBar
         ref={albumBar}
         onHover={setHighlightId}
-        targets={session.targets}
-        selectedId={session.selectedTargetId}
-        downTargetId={session.downTargetId}
-        shortcutIds={session.shortcutIds}
-        onClassify={quickClassify}
-        onSelectDownTarget={session.selectDownTarget}
+        targets={targets}
+        selectedId={selectedTargetId}
+        downTargetId={downTargetId}
+        shortcutIds={shortcutIds}
+        onSelectDownTarget={selectDownTarget}
         onLongPress={showAlbumFullName}
         sourceId={session.source.id}
-        onOrderChanged={session.refreshTargets}
+        onOrderChanged={refreshTargets}
         dropMode={dropMode}
         highlightId={highlightId}
         expanded={expanded}
@@ -599,49 +514,17 @@ export default function ClassifyScreen() {
       />
 
       {/* 查看：時間日期與系統相簿位置 */}
-      <Modal visible={inspectVisible} animationType="slide" transparent onRequestClose={() => setInspectVisible(false)}>
-        <Pressable style={styles.sheetBackdrop} onPress={() => setInspectVisible(false)}>
-          <Pressable
-            style={[styles.sheet, { backgroundColor: bg, borderColor: border, paddingBottom: insets.bottom + 16 }]}
-            onPress={() => {}}>
-            <View style={styles.sheetHandle} />
-            <Text style={[styles.sheetTitle, { color: text }]}>{t('home.whichAlbums')}</Text>
-            {currentItem?.creationTime ? (
-              <View style={[styles.inspectRow, { borderColor: border, backgroundColor: card }]}>
-                <Text style={[styles.inspectMetaLabel, { color: muted }]}>{t('home.inspectDate')}</Text>
-                <Text style={[styles.inspectText, { color: text }]}>
-                  {(() => {
-                    const d = new Date(currentItem.creationTime);
-                    const pad = (n: number) => String(n).padStart(2, '0');
-                    return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-                  })()}
-                </Text>
-              </View>
-            ) : null}
-            {inspectLoading ? (
-              <Text style={[styles.sheetEmpty, { color: muted }]}>{t('common.reading')}</Text>
-            ) : inspectAlbums.length === 0 ? (
-              <Text style={[styles.sheetEmpty, { color: muted }]}>{t('home.noAlbumInfo')}</Text>
-            ) : (
-              <ScrollView style={{ maxHeight: 320 }}>
-                {inspectAlbums.map((name) => (
-                  <View key={name} style={[styles.inspectRow, { borderColor: border, backgroundColor: card }]}>
-                    <Text style={[styles.inspectText, { color: text }]} numberOfLines={1}>{name}</Text>
-                  </View>
-                ))}
-              </ScrollView>
-            )}
-            <Pressable style={[styles.sheetDone, { backgroundColor: text }]} onPress={() => setInspectVisible(false)}>
-              <Text style={[styles.sheetDoneText, { color: bg }]}>{t('common.close')}</Text>
-            </Pressable>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <AssetAlbumsModal
+        visible={inspectVisible}
+        assetId={currentItem?.assetId ?? null}
+        creationTime={currentItem?.creationTime}
+        onClose={() => setInspectVisible(false)}
+      />
 
       <MilestoneAdModal
         visible={milestoneVisible}
         sortedCount={sortedCount}
-        onClose={() => setMilestoneVisible(false)}
+        onClose={dismissMilestone}
       />
     </SafeAreaView>
   );
@@ -779,29 +662,4 @@ const styles = StyleSheet.create({
   resumePrimary: { borderRadius: 10, paddingVertical: 14, alignItems: 'center' },
   resumeGhost: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   resumeNote: { fontSize: 11, textAlign: 'center', lineHeight: 16 },
-  sheetBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  sheet: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    gap: 6,
-  },
-  sheetHandle: {
-    alignSelf: 'center',
-    width: 40,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: '#A8A29E',
-    marginBottom: 6,
-  },
-  sheetTitle: { fontSize: 16, fontWeight: '800' },
-  sheetSub: { fontSize: 12, marginBottom: 6 },
-  sheetEmpty: { fontSize: 13, textAlign: 'center', paddingVertical: 16, lineHeight: 19 },
-  inspectRow: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, marginBottom: 8 },
-  inspectMetaLabel: { fontSize: 11, fontWeight: '600', marginBottom: 2 },
-  inspectText: { fontSize: 15 },
-  sheetDone: { borderRadius: 10, paddingVertical: 14, alignItems: 'center', marginTop: 6 },
-  sheetDoneText: { fontSize: 15, fontWeight: '700' },
 });

@@ -114,17 +114,17 @@
       "left": "左スワイプ",
       "right": "右スワイプ",
       "actionAlbum": "メイン仕分け先アルバム",
-      "actionAlbumDesc": "メインの仕分け先アルバムへ分類（上の「仕分け先アルバム」で設定）",
-      "actionAlbumDescWithName": "「{{album}}」へ分類（上の「仕分け先アルバム」で変更）",
+      "actionAlbumDesc": "メインアルバムへ仕分け",
+      "actionAlbumDescWithName": "「{{album}}」へ仕分け",
       "actionTrash": "削除予定にマーク",
-      "actionTrashDesc": "削除予定として記録し、確認後にゴミ箱へ移動",
+      "actionTrashDesc": "削除予定にし確認後ゴミ箱へ",
       "actionSkip": "この写真をスキップ",
-      "actionSkipDesc": "何もせず次の写真へ進む",
+      "actionSkipDesc": "変更せず次へ進む",
       "actionInspect": "サブ仕分け先アルバム",
-      "actionInspectDesc": "サブの仕分け先アルバムへ分類（下部バーで切替可能）",
-      "actionInspectDescWithName": "「{{album}}」へ分類（下部バーで切替可能）",
+      "actionInspectDesc": "サブアルバムへ仕分け",
+      "actionInspectDescWithName": "「{{album}}」へ仕分け",
       "actionNone": "この方向を無効にする",
-      "actionNoneDesc": "スワイプしても動作せず元に戻る"
+      "actionNoneDesc": "スワイプしても動作しない"
     },
     "theme": {
       "light": "ライト",
@@ -169,8 +169,8 @@
     "versionLine": "バージョン {{version}}",
     "privacyLine": "完全オフラインの端末内整理。写真は外部に送信されません。",
     "pickerSuffix": "：動作を選択",
-    "pickerSubtitle": "この方向で実行する動作を選びます。他の方向で使用中の動作を選ぶと自動で入れ替わります。",
-    "swapOccupiedTag": "{{icon}} {{dir}}で使用中 · タップで入れ替え",
+    "pickerSubtitle": "使用中の動作を選ぶと自動で入れ替え",
+    "swapOccupiedTag": "現在：{{icon}} {{dir}} · 入れ替え",
     "discardMessage": "{{title}} · 仕分け{{done}}枚"
   },
   "review": {

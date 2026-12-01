@@ -2,7 +2,7 @@ import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -12,14 +12,9 @@ import { useSQLiteContext } from 'expo-sqlite';
 import type {
   ClassifyItem,
   DecisionAction,
-  GestureAction,
-  GestureDirection,
-  GestureSettings,
   SortOrder,
   SourceAlbum,
-  TargetAlbum,
 } from '@/types';
-import { newSessionId, getPref, setPref } from '@/lib/db';
 import i18n from '@/i18n';
 import {
   abandonEmptySessions,
@@ -27,16 +22,18 @@ import {
   getLatestOpenSession,
   getSessionDecisions,
   getSessionRow,
+  newSessionId,
   type DecisionRow,
 } from '@/lib/db';
-import { getPhotoCount, getPhotoPage, getItemById, listTargetAlbums, isRootDcim } from '@/lib/media';
-import { ensureOrderRows, getAlbumEntries } from '@/lib/album-order';
-import { loadGestureAlbumSettings } from '@/lib/gesture-album-storage';
+import { getPhotoCount, getPhotoPage, getItemById, isRootDcim } from '@/lib/media';
+import { useTargets } from '@/lib/targets-context';
 import {
   runApplyPipeline,
   type ApplyProgress,
   type ApplyResult,
 } from '@/lib/apply';
+
+export { DEFAULT_GESTURES } from '@/lib/preferences-context';
 
 export interface RunApplyOpts {
   onProgress?: (p: ApplyProgress) => void;
@@ -69,7 +66,7 @@ export interface PendingResume {
   createdAt: number;
 }
 
-interface SessionState {
+export interface SessionState {
   boot: BootState;
   pendingResume: PendingResume | null;
   startBoot: () => Promise<void>;
@@ -91,10 +88,6 @@ interface SessionState {
   /** true 表示正在整批重建待處理列（切換來源/排序），畫面應顯示載入中而非殘影 */
   reloading: boolean;
   limitedAccess: boolean;
-  targets: TargetAlbum[];
-  selectedTargetId: string | null;
-  downTargetId: string | null;
-  shortcutIds: string[];
   decisions: Map<string, Decision>;
   trashCount: number;
   processedCount: number;
@@ -102,10 +95,6 @@ interface SessionState {
   setSource: (s: SourceAlbum) => void;
   setSortOrder: (o: SortOrder) => void;
   setLimitedAccess: (b: boolean) => void;
-  selectTarget: (id: string) => void;
-  selectDownTarget: (id: string) => void;
-  refreshTargets: () => Promise<void>;
-  addTarget: (t: TargetAlbum) => Promise<void>;
   /** 從系統相片檢視器返回時，同步目前照片是否仍存在。 */
   refreshCurrentAsset: () => Promise<'available' | 'missing' | 'none'>;
   classifyCurrent: (action: DecisionAction, targetId?: string) => Promise<boolean>;
@@ -133,15 +122,6 @@ interface SessionState {
    */
   runApply: (opts: RunApplyOpts) => Promise<ApplyResult>;
   reloadDecisions: () => Promise<void>;
-  gestureSettings: GestureSettings;
-  updateGestureSetting: (dir: GestureDirection, action: GestureAction) => Promise<void>;
-  confirmBeforeTrash: boolean;
-  updateConfirmBeforeTrash: (value: boolean) => Promise<void>;
-  showAllAlbums: boolean;
-  setShowAllAlbums: (b: boolean) => Promise<void>;
-  tutorialVisible: boolean;
-  setTutorialVisible: (b: boolean) => void;
-  openTutorial: () => void;
 }
 
 const SessionContext = createContext<SessionState | null>(null);
@@ -149,13 +129,6 @@ const SessionContext = createContext<SessionState | null>(null);
 const DEFAULT_SOURCE: SourceAlbum = { id: null, title: i18n.t('session.defaultSource') };
 const FIRST_BATCH = 12;
 const PAGE_SIZE = 30;
-
-export const DEFAULT_GESTURES: GestureSettings = {
-  up: 'album',
-  down: 'inspect',
-  left: 'skip',
-  right: 'trash',
-};
 
 function toDecision(r: DecisionRow): Decision {
   return {
@@ -191,6 +164,8 @@ function toDecisionRows(map: Map<string, Decision>): DecisionRow[] {
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const db = useSQLiteContext();
+  const { targets, selectedTargetId, loadTargets } = useTargets();
+
   const [boot, setBoot] = useState<BootState>('idle');
   const [pendingResume, setPendingResume] = useState<PendingResume | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -206,100 +181,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [limitedAccess, setLimitedAccess] = useState(false);
-  const [targets, setTargets] = useState<TargetAlbum[]>([]);
-  const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
-  const [downTargetId, setDownTargetId] = useState<string | null>(null);
-  const [shortcutIds, setShortcutIds] = useState<string[]>([]);
   const [decisions, setDecisions] = useState<Map<string, Decision>>(new Map());
   const [canUndo, setCanUndo] = useState(false);
 
-  // 偏好設定與教學
-  const [gestureSettings, setGestureSettings] = useState<GestureSettings>(DEFAULT_GESTURES);
-  const [confirmBeforeTrash, setConfirmBeforeTrash] = useState(true);
-  const [showAllAlbums, setShowAllAlbumsState] = useState(true);
-  const [tutorialVisible, setTutorialVisible] = useState(false);
+  // 以 ref 鏡像 targets 與 selectedTargetId，避免目標相簿異動時造成 SessionContext 無關重繪
+  const targetsRef = useRef(targets);
+  const selectedTargetIdRef = useRef(selectedTargetId);
+  const loadTargetsRef = useRef(loadTargets);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const up = (await getPref(db, 'gesture_up', 'album')) as GestureAction;
-        const down = (await getPref(db, 'gesture_down', 'inspect')) as GestureAction;
-        const left = (await getPref(db, 'gesture_left', 'skip')) as GestureAction;
-        const right = (await getPref(db, 'gesture_right', 'trash')) as GestureAction;
-        setGestureSettings({ up, down, left, right });
-
-        setConfirmBeforeTrash((await getPref(db, 'confirmBeforeTrash', 'true')) !== 'false');
-
-        const showAll = (await getPref(db, 'show_all_albums', 'true')) === 'true';
-        setShowAllAlbumsState(showAll);
-
-        // 手勢相簿目標由 loadTargets 統一讀取，避免啟動偏好載入覆蓋有效性檢查。
-
-        const seenTut = (await getPref(db, 'has_seen_tutorial', 'false')) === 'true';
-        if (!seenTut) {
-          setTutorialVisible(true);
-        }
-      } catch {
-        // ignore
-      }
-    })();
-  }, [db]);
-
-  const updateGestureSetting = useCallback(
-    async (dir: GestureDirection, action: GestureAction) => {
-      setGestureSettings((prev) => ({ ...prev, [dir]: action }));
-      await setPref(db, `gesture_${dir}`, action);
-    },
-    [db],
-  );
-
-  const updateConfirmBeforeTrash = useCallback(async (value: boolean) => {
-    await setPref(db, 'confirmBeforeTrash', String(value));
-    setConfirmBeforeTrash(value);
-  }, [db]);
-
-  const selectDownTarget = useCallback(
-    (id: string) => {
-      if (!targets.some((album) => album.id === id)) return;
-      setDownTargetId(id);
-      void setPref(db, 'down_target_id', id);
-    },
-    [db, targets],
-  );
-
-  const setShowAllAlbums = useCallback(
-    async (b: boolean) => {
-      setShowAllAlbumsState(b);
-      await setPref(db, 'show_all_albums', b ? 'true' : 'false');
-      try {
-        const live = await listTargetAlbums(sourceRef.current.id, b);
-        const { visible } = await getAlbumEntries(db, live);
-        const list: TargetAlbum[] = visible.map((e) => ({ id: e.id, title: e.title }));
-        setTargets(list);
-        const settings = await loadGestureAlbumSettings(db, list);
-        setSelectedTargetId(settings.upId);
-        setShortcutIds(settings.shortcutIds);
-        setDownTargetId(settings.downId);
-      } catch {
-        // ignore
-      }
-    },
-    [db],
-  );
-
-  const openTutorial = useCallback(() => {
-    setTutorialVisible(true);
-  }, []);
-
-  const handleSetTutorialVisible = useCallback(
-    (b: boolean) => {
-      setTutorialVisible(b);
-      if (!b) {
-        void setPref(db, 'has_seen_tutorial', 'true');
-      }
-    },
-    [db],
-  );
+  useLayoutEffect(() => {
+    targetsRef.current = targets;
+    selectedTargetIdRef.current = selectedTargetId;
+    loadTargetsRef.current = loadTargets;
+  }, [targets, selectedTargetId, loadTargets]);
 
   const sessionRef = useRef<string | null>(null);
   const sourceRef = useRef<SourceAlbum>(DEFAULT_SOURCE);
@@ -314,7 +208,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const indexRef = useRef(0);
   /** 已載入素材在目前排序中的原始位置，包含已分類或略過的項目。 */
   const positionsRef = useRef<Map<string, number>>(new Map());
-  const undoLockRef = useRef(false);
+  const actionLockRef = useRef(false);
   /** 翻頁鎖：loading state 在同一 tick 內可能過期，以 ref 確保不重入 */
   const loadMoreLockRef = useRef(false);
 
@@ -322,30 +216,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     bootRef.current = b;
     setBoot(b);
   }, []);
-
-  const loadTargets = useCallback(
-    async (excludeAlbumId: string | null, strict = false) => {
-      try {
-        // P4：系統相簿套用本機自訂順序（固定→一般，隱藏的不顯示）
-        const live = await listTargetAlbums(excludeAlbumId, showAllAlbums);
-        const { visible } = await getAlbumEntries(db, live);
-        const list: TargetAlbum[] = visible.map((e) => ({ id: e.id, title: e.title }));
-        setTargets(list);
-        const settings = await loadGestureAlbumSettings(db, list);
-        setSelectedTargetId(settings.upId);
-        setShortcutIds(settings.shortcutIds);
-        setDownTargetId(settings.downId);
-      } catch (error) {
-        if (strict) throw error;
-        // 讀取系統相簿失敗（權限異動等）：不斷線，給空目標讓畫面可用
-        setTargets([]);
-        setSelectedTargetId(null);
-        setDownTargetId(null);
-        setShortcutIds([]);
-      }
-    },
-    [db, showAllAlbums],
-  );
 
   /**
    * 開啟一個工作：新建（寫入 sessions 列）或接手既有（恢復決定）。
@@ -422,12 +292,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         setIndex(0);
         indexRef.current = 0;
 
-        void loadTargets(src.id);
+        void loadTargetsRef.current(src.id);
 
         const decidedIds = new Set(map.keys());
         const acc: ClassifyItem[] = [];
         const queuedIds = new Set<string>();
-        const positions = new Map<string, number>();
+        const nextPositions = new Map<string, number>();
         let offset = 0;
         let more = true;
         while (acc.length < FIRST_BATCH && more) {
@@ -448,7 +318,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           more = page.hasMore;
           for (let i = 0; i < page.items.length; i += 1) {
             const it = page.items[i];
-            if (!positions.has(it.assetId)) positions.set(it.assetId, pageStart + (it.sourceIndex ?? i) + 1);
+            if (!nextPositions.has(it.assetId)) nextPositions.set(it.assetId, pageStart + (it.sourceIndex ?? i) + 1);
             if (!decidedIds.has(it.assetId) && !queuedIds.has(it.assetId)) {
               acc.push(it);
               queuedIds.add(it.assetId);
@@ -457,8 +327,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           if (page.fetched === 0) break;
         }
         if (req !== reqIdRef.current) return;
-        positionsRef.current = positions;
-        setPositions(positions);
+        positionsRef.current = nextPositions;
+        setPositions(nextPositions);
         offsetRef.current = offset;
         setLoadedCount(offset);
         queueRef.current = acc;
@@ -484,7 +354,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [db, loadTargets, setBootState],
+    [db, setBootState],
   );
 
   /** 取得權限後由分類頁呼叫一次：有未完成工作就讓使用者選擇，否則直接開新工作 */
@@ -596,26 +466,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [startSession, decisions],
   );
 
-  const selectTarget = useCallback((id: string) => {
-    setSelectedTargetId(id);
-    void setPref(db, 'up_target_id', id);
-  }, [db]);
-
-  /** 新增相簿後立即持久化排序列（接在最後），再重載並選為目標 */
-  // 改版：只加入列表並重載，保留既有手勢目標。
-  const addTarget = useCallback(
-    async (t: TargetAlbum) => {
-      await ensureOrderRows(db, [{ id: t.id, title: t.title }]);
-      await loadTargets(sourceRef.current.id);
-      // 新增相簿只加入列表；保留原有手勢目標。
-    },
-    [db, loadTargets],
-  );
-
-  const refreshTargets = useCallback(async () => {
-    await loadTargets(sourceRef.current.id, true);
-  }, [loadTargets]);
-
   const loadMore = useCallback(async () => {
     if (loadMoreLockRef.current || !hasMore) return;
     loadMoreLockRef.current = true;
@@ -629,18 +479,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const pageStart = offsetRef.current;
       const decided = new Set(decisions.keys());
       const queued = new Set(queueRef.current.map((it) => it.assetId));
-      const positions = new Map(positionsRef.current);
+      const nextPositions = new Map(positionsRef.current);
       const fresh: ClassifyItem[] = [];
       for (let i = 0; i < page.items.length; i += 1) {
         const item = page.items[i];
-        if (!positions.has(item.assetId)) positions.set(item.assetId, pageStart + (item.sourceIndex ?? i) + 1);
+        if (!nextPositions.has(item.assetId)) nextPositions.set(item.assetId, pageStart + (item.sourceIndex ?? i) + 1);
         if (!decided.has(item.assetId) && !queued.has(item.assetId)) {
           fresh.push(item);
           queued.add(item.assetId);
         }
       }
-      positionsRef.current = positions;
-      setPositions(positions);
+      positionsRef.current = nextPositions;
+      setPositions(nextPositions);
       offsetRef.current += page.fetched;
       setLoadedCount(offsetRef.current);
       const next = [...queueRef.current, ...fresh];
@@ -678,28 +528,64 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** 每次分類立即寫入 SQLite（規格 4.1 自動保存），回傳是否成功 */
   const classifyCurrent = useCallback(
     async (action: DecisionAction, targetId?: string): Promise<boolean> => {
+      if (actionLockRef.current) return false;
       const item = queueRef.current[indexRef.current];
       const sid = sessionRef.current;
       if (!item || !sid) return false;
-      // 已結案的工作若被繼續分類（使用者從檢查頁直接返回），先重開為 open，
-      // 避免新決定寫入 finished 工作導致重啟後無法恢復。
+      actionLockRef.current = true;
       try {
-        await db.runAsync(
-          "UPDATE sessions SET status = 'open', finished_at = NULL WHERE id = ? AND status = 'finished'",
-          sid,
-        );
-      } catch {
-        // 重開失敗不阻斷分類，寫入本身仍可成功
-      }
-      if (action === 'album') {
-        const tid = targetId ?? selectedTargetId;
-        const target = targets.find((t) => t.id === tid);
-        if (!target) return false;
+        // 已結案的工作若被繼續分類（使用者從檢查頁直接返回），先重開為 open，
+        // 避免新決定寫入 finished 工作導致重啟後無法恢復。
+        try {
+          await db.runAsync(
+            "UPDATE sessions SET status = 'open', finished_at = NULL WHERE id = ? AND status = 'finished'",
+            sid,
+          );
+        } catch {
+          // 重開失敗不阻斷分類，寫入本身仍可成功
+        }
+        if (action === 'album') {
+          const tid = targetId ?? selectedTargetIdRef.current;
+          const target = targetsRef.current.find((t) => t.id === tid);
+          if (!target) return false;
+          const decision: Decision = {
+            assetId: item.assetId,
+            action: 'album',
+            targetAlbumId: target.id,
+            targetAlbumTitle: target.title,
+            uri: item.uri,
+            width: item.width,
+            height: item.height,
+            applied: false,
+            failed: 0,
+            lastError: null,
+          };
+          await db.runAsync(
+            `INSERT INTO decisions (session_id, asset_id, action, target_album_id, target_album_title, created_at, uri, width, height)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(session_id, asset_id) DO UPDATE SET action=excluded.action, target_album_id=excluded.target_album_id, target_album_title=excluded.target_album_title, uri=excluded.uri, width=excluded.width, height=excluded.height`,
+            sid,
+            item.assetId,
+            'album',
+            target.id,
+            target.title,
+            Date.now(),
+            item.uri,
+            item.width,
+            item.height,
+          );
+          setDecisions((prev) => new Map(prev).set(item.assetId, decision));
+          historyRef.current.push({ id: item.assetId, skipped: false });
+          setCanUndo(true);
+          indexRef.current += 1;
+          setIndex(indexRef.current);
+          return true;
+        }
         const decision: Decision = {
           assetId: item.assetId,
-          action: 'album',
-          targetAlbumId: target.id,
-          targetAlbumTitle: target.title,
+          action: 'trash',
+          targetAlbumId: null,
+          targetAlbumTitle: null,
           uri: item.uri,
           width: item.width,
           height: item.height,
@@ -709,13 +595,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         };
         await db.runAsync(
           `INSERT INTO decisions (session_id, asset_id, action, target_album_id, target_album_title, created_at, uri, width, height)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(session_id, asset_id) DO UPDATE SET action=excluded.action, target_album_id=excluded.target_album_id, target_album_title=excluded.target_album_title, uri=excluded.uri, width=excluded.width, height=excluded.height`,
+           VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)
+           ON CONFLICT(session_id, asset_id) DO UPDATE SET action='trash', target_album_id=NULL, target_album_title=NULL, uri=excluded.uri, width=excluded.width, height=excluded.height`,
           sid,
           item.assetId,
-          'album',
-          target.id,
-          target.title,
+          'trash',
           Date.now(),
           item.uri,
           item.width,
@@ -727,120 +611,78 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         indexRef.current += 1;
         setIndex(indexRef.current);
         return true;
+      } finally {
+        actionLockRef.current = false;
       }
-      const decision: Decision = {
-        assetId: item.assetId,
-        action: 'trash',
-        targetAlbumId: null,
-        targetAlbumTitle: null,
-        uri: item.uri,
-        width: item.width,
-        height: item.height,
-        applied: false,
-        failed: 0,
-        lastError: null,
-      };
+    },
+    [db],
+  );
+
+  const skipCurrent = useCallback(async (): Promise<boolean> => {
+    if (actionLockRef.current) return false;
+    const item = queueRef.current[indexRef.current];
+    const sid = sessionRef.current;
+    if (!item || !sid) return false;
+    actionLockRef.current = true;
+    try {
       await db.runAsync(
-        `INSERT INTO decisions (session_id, asset_id, action, target_album_id, target_album_title, created_at, uri, width, height)
-         VALUES (?, ?, ?, NULL, NULL, ?, ?, ?, ?)
-         ON CONFLICT(session_id, asset_id) DO UPDATE SET action='trash', target_album_id=NULL, target_album_title=NULL, uri=excluded.uri, width=excluded.width, height=excluded.height`,
+        `INSERT INTO decisions (session_id, asset_id, action, target_album_id, target_album_title, created_at, applied, uri, width, height)
+         VALUES (?, ?, 'skip', NULL, NULL, ?, 1, ?, ?, ?)
+         ON CONFLICT(session_id, asset_id) DO UPDATE SET action='skip', target_album_id=NULL, target_album_title=NULL, applied=1, uri=excluded.uri, width=excluded.width, height=excluded.height`,
         sid,
         item.assetId,
-        'trash',
         Date.now(),
         item.uri,
         item.width,
         item.height,
       );
-      setDecisions((prev) => new Map(prev).set(item.assetId, decision));
-      historyRef.current.push({ id: item.assetId, skipped: false });
+      setDecisions((prev) => new Map(prev).set(item.assetId, {
+        assetId: item.assetId,
+        action: 'skip',
+        targetAlbumId: null,
+        targetAlbumTitle: null,
+        uri: item.uri,
+        width: item.width,
+        height: item.height,
+        applied: true,
+        failed: 0,
+        lastError: null,
+      }));
+      historyRef.current.push({ id: item.assetId, skipped: true });
       setCanUndo(true);
       indexRef.current += 1;
       setIndex(indexRef.current);
       return true;
-    },
-    [db, selectedTargetId, targets],
-  );
-
-  const skipCurrent = useCallback(async (): Promise<boolean> => {
-    const item = queueRef.current[indexRef.current];
-    const sid = sessionRef.current;
-    if (!item || !sid) return false;
-    await db.runAsync(
-      `INSERT INTO decisions (session_id, asset_id, action, target_album_id, target_album_title, created_at, applied, uri, width, height)
-       VALUES (?, ?, 'skip', NULL, NULL, ?, 1, ?, ?, ?)
-       ON CONFLICT(session_id, asset_id) DO UPDATE SET action='skip', target_album_id=NULL, target_album_title=NULL, applied=1, uri=excluded.uri, width=excluded.width, height=excluded.height`,
-      sid,
-      item.assetId,
-      Date.now(),
-      item.uri,
-      item.width,
-      item.height,
-    );
-    setDecisions((prev) => new Map(prev).set(item.assetId, {
-      assetId: item.assetId,
-      action: 'skip',
-      targetAlbumId: null,
-      targetAlbumTitle: null,
-      uri: item.uri,
-      width: item.width,
-      height: item.height,
-      applied: true,
-      failed: 0,
-      lastError: null,
-    }));
-    historyRef.current.push({ id: item.assetId, skipped: true });
-    setCanUndo(true);
-    indexRef.current += 1;
-    setIndex(indexRef.current);
-    return true;
+    } finally {
+      actionLockRef.current = false;
+    }
   }, [db]);
 
   const undo = useCallback(async () => {
-    if (undoLockRef.current) return;
+    if (actionLockRef.current) return;
     const last = historyRef.current.pop();
     setCanUndo(historyRef.current.length > 0);
     const sid = sessionRef.current;
     if (!last || !sid) return;
-    undoLockRef.current = true;
+    actionLockRef.current = true;
     try {
       // 略過會留下不套用的 skip 紀錄；撤銷時刪除紀錄並把照片放回佇列。
-      if (last.skipped) {
-        await db.runAsync('DELETE FROM decisions WHERE session_id = ? AND asset_id = ? AND action = \'skip\'', sid, last.id);
-        setDecisions((prev) => {
-          const next = new Map(prev);
-          next.delete(last.id);
-          return next;
-        });
-        const exists = queueRef.current.some((q) => q.assetId === last.id);
-        if (!exists) {
-          const restored = await getItemById(last.id).catch(() => null);
-          if (restored) {
-            const at = Math.min(indexRef.current, queueRef.current.length);
-            const next = [...queueRef.current];
-            next.splice(at, 0, restored);
-            queueRef.current = next;
-            setQueue(next);
-            return;
-          }
-        }
-        indexRef.current = Math.max(0, indexRef.current - 1);
-        setIndex(indexRef.current);
-        return;
-      }
-      const lastId = last.id;
       // 已套用不可撤銷（歷史鏈理論上只含未套用，此為雙保險）
-      await db.runAsync('DELETE FROM decisions WHERE session_id = ? AND asset_id = ? AND applied = 0', sid, lastId);
+      if (last.skipped) {
+        await db.runAsync("DELETE FROM decisions WHERE session_id = ? AND asset_id = ? AND action = 'skip'", sid, last.id);
+      } else {
+        await db.runAsync('DELETE FROM decisions WHERE session_id = ? AND asset_id = ? AND applied = 0', sid, last.id);
+      }
       setDecisions((prev) => {
         const next = new Map(prev);
-        next.delete(lastId);
+        next.delete(last.id);
         return next;
       });
-      // 被撤銷的照片若不在目前 queue（常見於恢復後），把它取回插到当前位置；
+      // 被撤銷的照片若不在目前 queue（常見於恢復後），把它取回插到目前位置；
       // 若已在 queue（如正常流程），只需退回 index。取不回則單純取消決定。
-      const exists = queueRef.current.some((q) => q.assetId === lastId);
+      const exists = queueRef.current.some((q) => q.assetId === last.id);
       if (!exists) {
-        const restored = await getItemById(lastId).catch(() => null);
+        const restored = await getItemById(last.id).catch(() => null);
         if (restored) {
           const at = Math.min(indexRef.current, queueRef.current.length);
           const next = [...queueRef.current];
@@ -853,7 +695,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       indexRef.current = Math.max(0, indexRef.current - 1);
       setIndex(indexRef.current);
     } finally {
-      undoLockRef.current = false;
+      actionLockRef.current = false;
     }
   }, [db]);
 
@@ -864,7 +706,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       let tid: string | null = null;
       let ttitle: string | null = null;
       if (patch.action === 'album') {
-        const t = targets.find((x) => x.id === patch.targetAlbumId);
+        const t = targetsRef.current.find((x) => x.id === patch.targetAlbumId);
         if (!t) return;
         tid = t.id;
         ttitle = t.title;
@@ -890,7 +732,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return next;
       });
     },
-    [db, targets],
+    [db],
   );
 
   const removeDecisions = useCallback(
@@ -898,25 +740,25 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const sid = sessionRef.current;
       if (!sid || assetIds.length === 0) return;
       // 已套用不可移除：先過濾，剩餘才進 DB 與待處理列
-      const targets = assetIds.filter((id) => !decisions.get(id)?.applied);
-      if (targets.length === 0) return;
-      const placeholders = targets.map(() => '?').join(',');
+      const removableIds = assetIds.filter((id) => !decisions.get(id)?.applied);
+      if (removableIds.length === 0) return;
+      const placeholders = removableIds.map(() => '?').join(',');
       await db.runAsync(
         `DELETE FROM decisions WHERE session_id = ? AND applied = 0 AND asset_id IN (${placeholders})`,
         sid,
-        ...targets,
+        ...removableIds,
       );
-      const gone = new Set(targets);
+      const gone = new Set(removableIds);
       historyRef.current = historyRef.current.filter((h) => !gone.has(h.id));
       setCanUndo(historyRef.current.length > 0);
       setDecisions((prev) => {
         const next = new Map(prev);
-        for (const id of targets) next.delete(id);
+        for (const id of removableIds) next.delete(id);
         return next;
       });
       // 回到待處理：插回目前分類位置，返回即可繼續分
       const restored = (
-        await Promise.all(targets.map((id) => getItemById(id).catch(() => null)))
+        await Promise.all(removableIds.map((id) => getItemById(id).catch(() => null)))
       ).filter((x): x is ClassifyItem => x !== null);
       if (restored.length > 0) {
         const at = Math.min(indexRef.current, queueRef.current.length);
@@ -1015,10 +857,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loading,
       reloading,
       limitedAccess,
-      targets,
-      selectedTargetId,
-      downTargetId,
-      shortcutIds,
       decisions,
       trashCount,
       processedCount,
@@ -1026,10 +864,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSource,
       setSortOrder,
       setLimitedAccess,
-      selectTarget,
-      selectDownTarget,
-      refreshTargets,
-      addTarget,
       refreshCurrentAsset,
       classifyCurrent,
       skipCurrent,
@@ -1040,15 +874,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       backfillMissingUris,
       runApply,
       reloadDecisions,
-      gestureSettings,
-      updateGestureSetting,
-      confirmBeforeTrash,
-      updateConfirmBeforeTrash,
-      showAllAlbums,
-      setShowAllAlbums,
-      tutorialVisible,
-      setTutorialVisible: handleSetTutorialVisible,
-      openTutorial,
     };
   }, [
     queue,
@@ -1073,17 +898,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     reloading,
     limitedAccess,
     canUndo,
-    targets,
-    selectedTargetId,
-    downTargetId,
-    shortcutIds,
     setSource,
     setSortOrder,
     setLimitedAccess,
-    selectTarget,
-    selectDownTarget,
-    refreshTargets,
-    addTarget,
     refreshCurrentAsset,
     classifyCurrent,
     skipCurrent,
@@ -1094,15 +911,6 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     backfillMissingUris,
     runApply,
     reloadDecisions,
-    gestureSettings,
-    updateGestureSetting,
-    confirmBeforeTrash,
-    updateConfirmBeforeTrash,
-    showAllAlbums,
-    setShowAllAlbums,
-    tutorialVisible,
-    handleSetTutorialVisible,
-    openTutorial,
   ]);
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

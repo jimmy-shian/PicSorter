@@ -114,17 +114,17 @@
       "left": "向左滑動",
       "right": "向右滑動",
       "actionAlbum": "放入主要相簿",
-      "actionAlbumDesc": "分類至主要目標相簿（可在上方「分類相簿」指定）",
-      "actionAlbumDescWithName": "分類至「{{album}}」（可在上方「分類相簿」更改）",
+      "actionAlbumDesc": "移至主要目標相簿",
+      "actionAlbumDescWithName": "移至「{{album}}」",
       "actionTrash": "標記待刪除",
-      "actionTrashDesc": "標記為待刪除，檢查後再統一移入垃圾桶",
+      "actionTrashDesc": "標記待刪，檢查後移入垃圾桶",
       "actionSkip": "略過此張",
-      "actionSkipDesc": "暫不處理，直接跳至下一張",
+      "actionSkipDesc": "跳至下一張，保持不動",
       "actionInspect": "放入次要相簿",
-      "actionInspectDesc": "分類至次要目標相簿（可在底部相簿列切換）",
-      "actionInspectDescWithName": "分類至「{{album}}」（可在底部相簿列切換）",
+      "actionInspectDesc": "移至次要目標相簿",
+      "actionInspectDescWithName": "移至「{{album}}」",
       "actionNone": "停用此方向",
-      "actionNoneDesc": "滑動時不執行任何動作，卡片彈回"
+      "actionNoneDesc": "滑動不執行動作"
     },
     "theme": {
       "light": "淺色",
@@ -169,8 +169,8 @@
     "versionLine": "版本 {{version}}",
     "privacyLine": "純本機離線整理，照片不上傳、不佔用額外空間。",
     "pickerSuffix": "：選擇動作",
-    "pickerSubtitle": "選擇此方向要執行的動作；若選取其他方向使用中的動作，兩者會自動互換。",
-    "swapOccupiedTag": "目前用於 {{icon}} {{dir}} · 點選將互換",
+    "pickerSubtitle": "選取已用動作將自動互換",
+    "swapOccupiedTag": "目前：{{icon}} {{dir}} · 將互換",
     "discardMessage": "{{title}} · 已分 {{done}} 張"
   },
   "review": {

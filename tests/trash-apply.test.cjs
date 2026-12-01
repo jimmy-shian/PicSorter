@@ -22,6 +22,7 @@ function pipeline(outcome, albumOptions = null) {
   const calls = { system: 0, permanent: 0, finished: 0, albums: [], replacements: [] };
   const mocks = {
     'expo-media-library': { Album: { getAll: async () => [] } },
+    '@/i18n': { __esModule: true, default: { t: (key) => key }, t: (key) => key },
     '@/lib/media': { applyAddToAlbum: async (albumId, ids) => {
       assert.ok(albumOptions, 'unexpected album operation');
       calls.albums.push({ albumId, ids });

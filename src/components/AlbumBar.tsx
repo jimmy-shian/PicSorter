@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle, withTiming } from 'react-native-reanimated';
 import { useTheme } from '@/lib/theme';
@@ -21,7 +21,6 @@ interface Props {
   selectedId: string | null;
   downTargetId?: string | null;
   shortcutIds: string[];
-  onClassify: (id: string) => Promise<void>;
   /** 長按晶片：通知父層顯示完整相簿名稱（頂部通知），不觸發分類 */
   onLongPress: (id: string) => void;
   /** 點選快捷晶片：切換下滑目標，不立即分類 */
@@ -83,7 +82,7 @@ export const AlbumBar = forwardRef<AlbumBarHandle, Props>(function AlbumBar(prop
   const [anchor, setAnchor] = useState<'up' | 'down'>('up');
   const lastClickRef = useRef<{ id: string; time: number } | null>(null);
   const [pendingSwitchTarget, setPendingSwitchTarget] = useState<TargetAlbum | null>(null);
-  const row = useRef<View>(null);
+  const row = useRef<ComponentRef<typeof View>>(null);
   const bounds = useRef({ x: 0, y: 0, width: 0, height: 0 });
   const slots = props.shortcutIds.map((id, index) => ({
     album: props.targets.find((album) => album.id === id), index,

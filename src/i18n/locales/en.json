@@ -114,17 +114,17 @@
       "left": "Swipe left",
       "right": "Swipe right",
       "actionAlbum": "Primary target album",
-      "actionAlbumDesc": "Sort into your primary album (set in Target albums above)",
-      "actionAlbumDescWithName": "Sort into \"{{album}}\" (change in Target albums above)",
+      "actionAlbumDesc": "Sort into primary album",
+      "actionAlbumDescWithName": "Sort into \"{{album}}\"",
       "actionTrash": "Mark for delete",
-      "actionTrashDesc": "Mark for deletion, then move to trash after review",
+      "actionTrashDesc": "Mark to trash after review",
       "actionSkip": "Skip photo",
-      "actionSkipDesc": "Leave unchanged and move to the next photo",
+      "actionSkipDesc": "Keep untouched and skip",
       "actionInspect": "Secondary target album",
-      "actionInspectDesc": "Sort into your secondary album (switchable on the bottom bar)",
-      "actionInspectDescWithName": "Sort into \"{{album}}\" (switchable on the bottom bar)",
+      "actionInspectDesc": "Sort into secondary album",
+      "actionInspectDescWithName": "Sort into \"{{album}}\"",
       "actionNone": "Disable direction",
-      "actionNoneDesc": "Do nothing on swipe and snap the card back"
+      "actionNoneDesc": "Do nothing on swipe"
     },
     "theme": {
       "light": "Light",
@@ -169,8 +169,8 @@
     "versionLine": "Version {{version}}",
     "privacyLine": "Fully offline on-device sorting. Photos never leave your phone.",
     "pickerSuffix": ": choose action",
-    "pickerSubtitle": "Choose what this swipe does. Picking an action used by another direction swaps them.",
-    "swapOccupiedTag": "Used by {{icon}} {{dir}} · tap to swap",
+    "pickerSubtitle": "Picking a used action swaps directions",
+    "swapOccupiedTag": "On {{icon}} {{dir}} · will swap",
     "discardMessage": "{{title}} · {{done}} sorted"
   },
   "review": {

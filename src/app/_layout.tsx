@@ -19,6 +19,8 @@ import {
   type StudioAnnouncement,
 } from '@/lib/announcements';
 import { bindCrashGuardDb, installGlobalErrorHandler } from '@/lib/crash-guard';
+import { PreferencesProvider, usePreferences } from '@/lib/preferences-context';
+import { TargetsProvider } from '@/lib/targets-context';
 import { SessionProvider, useSession } from '@/lib/session-context';
 import { ThemeProvider, useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
@@ -34,16 +36,16 @@ function ThemedStack() {
   const { dark, bg, text } = useTheme();
   const { t } = useTranslation();
   const db = useSQLiteContext();
-  const session = useSession();
+  const { boot } = useSession();
+  const { tutorialVisible, setTutorialVisible } = usePreferences();
 
   useEffect(() => {
-    if (showSplash) {
-      setSplashSettled(false);
-      return;
-    }
+    if (showSplash) return;
     const timer = setTimeout(() => setSplashSettled(true), 200);
     return () => clearTimeout(timer);
   }, [showSplash]);
+
+  const isSplashSettled = !showSplash && splashSettled;
 
   useEffect(() => {
     bindCrashGuardDb(db);
@@ -90,7 +92,7 @@ function ThemedStack() {
       </Stack>
       <SplashAdModal visible={showSplash} onClose={() => setShowSplash(false)} />
       <StudioAnnouncementModal
-        visible={splashSettled && announcement !== null}
+        visible={isSplashSettled && announcement !== null}
         announcement={announcement}
         onDismiss={() => {
           if (announcement) {
@@ -100,8 +102,8 @@ function ThemedStack() {
         }}
       />
       <SpotlightTutorial
-        visible={splashSettled && announcement === null && session.tutorialVisible && session.boot === 'ready'}
-        onClose={() => session.setTutorialVisible(false)}
+        visible={isSplashSettled && announcement === null && tutorialVisible && boot === 'ready'}
+        onClose={() => setTutorialVisible(false)}
       />
     </>
   );
@@ -114,9 +116,13 @@ export default function RootLayout() {
         <SafeAreaProvider>
           <SQLiteProvider databaseName={DATABASE_NAME} onInit={migrateDbIfNeeded}>
             <ThemeProvider>
-              <SessionProvider>
-                <ThemedStack />
-              </SessionProvider>
+              <PreferencesProvider>
+                <TargetsProvider>
+                  <SessionProvider>
+                    <ThemedStack />
+                  </SessionProvider>
+                </TargetsProvider>
+              </PreferencesProvider>
             </ThemeProvider>
           </SQLiteProvider>
         </SafeAreaProvider>

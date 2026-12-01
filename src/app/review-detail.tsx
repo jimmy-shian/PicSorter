@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSession } from '@/lib/session-context';
+import { useTargets } from '@/lib/targets-context';
 import { useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 import { getItemById } from '@/lib/media';
@@ -36,6 +37,7 @@ export default function ReviewDetailScreen() {
   const { bg, text, muted, border, card, danger } = useTheme();
   const { t } = useTranslation();
   const session = useSession();
+  const { targets } = useTargets();
   const params = useLocalSearchParams<{ mode?: string; albumId?: string; title?: string }>();
   const isTrash = params.mode === 'trash';
   const albumId = typeof params.albumId === 'string' ? params.albumId : '';
@@ -205,7 +207,7 @@ export default function ReviewDetailScreen() {
       <TargetAlbumSheet
         visible={sheetVisible}
         title={isTrash ? t('reviewDetail.moveDialogTitleTrash') : t('reviewDetail.moveDialogTitleAlbum')}
-        targets={session.targets}
+        targets={targets}
         onPick={(targetId) => void run((pids) => session.updateDecisions(pids, { action: 'album', targetAlbumId: targetId }))}
         onClose={() => setSheetVisible(false)}
       />

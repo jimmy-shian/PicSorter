@@ -114,17 +114,17 @@
       "left": "왼쪽으로 스와이프",
       "right": "오른쪽으로 스와이프",
       "actionAlbum": "기본 대상 앨범",
-      "actionAlbumDesc": "기본 대상 앨범으로 분류 (위 '분류 대상 앨범'에서 지정)",
-      "actionAlbumDescWithName": "'{{album}}'(으)로 분류 (위 '분류 대상 앨범'에서 변경)",
+      "actionAlbumDesc": "기본 앨범으로 분류",
+      "actionAlbumDescWithName": "'{{album}}'(으)로 분류",
       "actionTrash": "삭제 예정 표시",
-      "actionTrashDesc": "삭제 예정으로 표시하고 확인 후 휴지통으로 이동",
+      "actionTrashDesc": "삭제 표시 후 검토 시 휴지통 이동",
       "actionSkip": "이 사진 건너뛰기",
-      "actionSkipDesc": "처리하지 않고 다음 사진으로 이동",
+      "actionSkipDesc": "변경 없이 다음으로 건너뛰기",
       "actionInspect": "보조 대상 앨범",
-      "actionInspectDesc": "보조 대상 앨범으로 분류 (하단 바에서 전환 가능)",
-      "actionInspectDescWithName": "'{{album}}'(으)로 분류 (하단 바에서 전환 가능)",
+      "actionInspectDesc": "보조 앨범으로 분류",
+      "actionInspectDescWithName": "'{{album}}'(으)로 분류",
       "actionNone": "이 방향 끄기",
-      "actionNoneDesc": "스와이프해도 동작하지 않고 제자리로 돌아옴"
+      "actionNoneDesc": "스와이프 시 동작 안 함"
     },
     "theme": {
       "light": "라이트",
@@ -169,8 +169,8 @@
     "versionLine": "버전 {{version}}",
     "privacyLine": "완전 오프라인 기기 내 정리. 사진은 전송되지 않습니다.",
     "pickerSuffix": ": 동작 선택",
-    "pickerSubtitle": "이 방향으로 스와이프할 때 실행할 동작을 선택하세요. 다른 방향에서 사용 중인 동작을 선택하면 서로 맞바뀝니다.",
-    "swapOccupiedTag": "{{icon}} {{dir}}에서 사용 중 · 탭하여 맞바꾸기",
+    "pickerSubtitle": "사용 중인 동작 선택 시 자동 맞바꿈",
+    "swapOccupiedTag": "현재: {{icon}} {{dir}} · 맞바꿈",
     "discardMessage": "{{title}} · 분류 {{done}}장"
   },
   "review": {
