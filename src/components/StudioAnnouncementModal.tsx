@@ -2,6 +2,8 @@ import React from 'react';
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { StudioAnnouncement } from '@/lib/announcements';
+import { isAllowedUrl } from '@/lib/rich-text-parser';
+import { RichInlineText, RichTextBlocks } from '@/components/RichTextView';
 import { useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 
@@ -9,12 +11,6 @@ interface Props {
   visible: boolean;
   announcement: StudioAnnouncement | null;
   onDismiss: () => void;
-}
-
-function isAllowedUrl(raw?: string): boolean {
-  if (!raw) return false;
-  const trimmed = raw.trim().toLowerCase();
-  return trimmed.startsWith('https://') || trimmed.startsWith('http://');
 }
 
 export function StudioAnnouncementModal({ visible, announcement, onDismiss }: Props) {
@@ -70,12 +66,22 @@ export function StudioAnnouncementModal({ visible, announcement, onDismiss }: Pr
 
         <View style={[styles.card, { backgroundColor: card, borderColor: border }]}>
           {announcement.title ? (
-            <Text style={[styles.title, { color: text }]}>{announcement.title}</Text>
+            <RichInlineText
+              source={announcement.title}
+              baseColor={text}
+              style={[styles.title, { color: text }]}
+            />
           ) : null}
 
           {announcement.message ? (
             <ScrollView style={styles.messageScroll} showsVerticalScrollIndicator>
-              <Text style={[styles.message, { color: muted }]}>{announcement.message}</Text>
+              <RichTextBlocks
+                source={announcement.message}
+                bg={bg}
+                text={text}
+                muted={muted}
+                border={border}
+              />
             </ScrollView>
           ) : null}
 
@@ -158,10 +164,6 @@ const styles = StyleSheet.create({
   },
   messageScroll: {
     maxHeight: 300,
-  },
-  message: {
-    fontSize: 15,
-    lineHeight: 23,
   },
   actions: {
     gap: 10,
