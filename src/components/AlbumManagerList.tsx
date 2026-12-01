@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   AccessibilityInfo, Animated, LayoutAnimation, Pressable,
   ScrollView, StyleSheet, Text, View, useWindowDimensions,
@@ -217,8 +217,8 @@ export function AlbumManagerList({
   const [reduceMotion, setReduceMotion] = useState(false);
   const [modalEntry, setModalEntry] = useState<AlbumEntry | null>(null);
 
-  const scroll = useRef<ScrollView>(null);
-  const viewportRef = useRef<View>(null);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const viewportRef = useRef<ComponentRef<typeof View>>(null);
   const offset = useRef(0);
   const contentHeight = useRef(0);
   const viewport = useRef({ y: 0, height: 0 });

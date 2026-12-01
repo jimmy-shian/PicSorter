@@ -39,7 +39,7 @@ Android 11 以上使用系統垃圾桶；Android 10 以下若需永久刪除，A
 
 ## 專案內容
 
-使用 Expo SDK 57、React Native 0.86、React 19 與 TypeScript。Expo Router 負責畫面切換，expo-media-library 存取媒體，expo-sqlite 保存分類決定與偏好，expo-image／expo-video 顯示照片與影片。
+使用 Expo SDK 58、React Native 0.88、React 19 與 TypeScript。Expo Router 負責畫面切換，expo-media-library 存取媒體，expo-sqlite 保存分類決定與偏好，expo-image／expo-video 顯示照片與影片。
 
 ```text
 src/app/                 分類主畫面、設定、結果檢查與套用頁
