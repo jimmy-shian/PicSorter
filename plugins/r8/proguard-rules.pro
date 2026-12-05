@@ -62,6 +62,8 @@
 
 # AdMob & react-native-google-mobile-ads
 -keep class io.invertase.googlemobileads.** { *; }
+-keep class com.facebook.fbreact.specs.NativeGoogleMobileAds** { *; }
+-keep class com.facebook.react.viewmanagers.RNGoogleMobileAds** { *; }
 -keep public class com.google.android.gms.ads.** {
   public *;
 }
@@ -70,6 +72,11 @@
 }
 -keep class com.google.android.gms.ads.nativead.** { *; }
 -keep class com.google.android.gms.ads.mediation.** { *; }
+-keep class com.google.android.gms.common.annotation.KeepName
+-keepnames @com.google.android.gms.common.annotation.KeepName class *
+-keepclassmembernames class * {
+  @com.google.android.gms.common.annotation.KeepName *;
+}
 
 # AndroidX Room / WorkManager / Startup (R8 fullMode reflection keep rules for AdMob & WorkManager)
 -keep class * extends androidx.room.RoomDatabase { <init>(); *; }

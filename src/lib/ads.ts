@@ -1,6 +1,11 @@
 import mobileAds from 'react-native-google-mobile-ads';
 
 let initPromise: Promise<boolean> | null = null;
+let initialized = false;
+
+export function isMobileAdsInitialized(): boolean {
+  return initialized;
+}
 
 /**
  * Initialize Google Mobile Ads SDK once on app startup.
@@ -11,8 +16,12 @@ export function initMobileAds(): Promise<boolean> {
 
   initPromise = mobileAds()
     .initialize()
-    .then(() => true)
+    .then(() => {
+      initialized = true;
+      return true;
+    })
     .catch((error) => {
+      initPromise = null;
       console.warn('MobileAds initialization failed:', error);
       return false;
     });

@@ -91,7 +91,7 @@ function MilestoneAdContent({ visible, sortedCount, onClose }: MilestoneAdModalP
 
           {/* 原生進階廣告：素材渲染在「照片本體」位置 */}
           {showNative && nativeAd ? (
-            <NativeAdCard nativeAd={nativeAd} mediaHeight={220} onCtaPress={handleBackdoorTap} />
+            <NativeAdCard nativeAd={nativeAd} mediaHeight={220} />
           ) : (
             <Pressable
               onPress={handleBackdoorTap}

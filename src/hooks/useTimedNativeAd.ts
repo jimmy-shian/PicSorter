@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNativeAd } from 'react-native-google-mobile-ads';
 import { useAdBypass } from '@/lib/ad-bypass';
+import { initMobileAds, isMobileAdsInitialized } from '@/lib/ads';
 
 /** 統一倒數長度（秒） */
 export const DEFAULT_AD_DURATION = 5;
@@ -33,6 +34,7 @@ export function useTimedNativeAd({
   loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS,
 }: UseTimedNativeAdOptions) {
   const { bypassed, ready, enableBypass } = useAdBypass();
+  const [adsReady, setAdsReady] = useState(() => isMobileAdsInitialized());
   const [prevVisible, setPrevVisible] = useState(visible);
   const [countdown, setCountdown] = useState(durationSeconds);
   const [loadWaitTimedOut, setLoadWaitTimedOut] = useState(false);
@@ -57,8 +59,19 @@ export function useTimedNativeAd({
     onCloseRef.current();
   }, []);
 
+  useEffect(() => {
+    if (adsReady) return;
+    let active = true;
+    void initMobileAds().then(() => {
+      if (active) setAdsReady(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [adsReady]);
+
   const hasNativeUnit = typeof adUnitId === 'string' && adUnitId.startsWith('ca-app-pub-');
-  const autoLoad = preload ? ready && !bypassed : ready && !bypassed && visible;
+  const autoLoad = preload ? ready && adsReady && !bypassed : ready && adsReady && !bypassed && visible;
 
   const { status, nativeAd, retry } = useNativeAd({
     adUnitId: hasNativeUnit ? adUnitId : null,
@@ -106,7 +119,7 @@ export function useTimedNativeAd({
   }, [retryPhase, retry]);
 
   const waitingForLoad =
-    hasNativeUnit && (status === 'loading' || (autoLoad && status === 'idle') || retryPhase === 'queued');
+    hasNativeUnit && (!adsReady || status === 'loading' || (autoLoad && status === 'idle') || retryPhase === 'queued');
 
   useEffect(() => {
     if (!ready || !visible || bypassed || !waitingForLoad) return;
