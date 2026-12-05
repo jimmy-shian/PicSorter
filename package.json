@@ -45,7 +45,7 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "postinstall": "node tools/ensure-ad-config.cjs && node tools/patch-rn-cli-path.cjs",
+    "postinstall": "node tools/ensure-ad-config.cjs && node tools/patch-rn-cli-path.cjs && node tools/patch-expo-package-glob.cjs && node tools/patch-metro-context-resolve.cjs",
     "pretypecheck": "node tools/ensure-ad-config.cjs",
     "prelint": "node tools/ensure-ad-config.cjs",
     "prestart": "node tools/ensure-ad-config.cjs",
