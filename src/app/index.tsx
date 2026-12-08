@@ -2,6 +2,7 @@ import { MilestoneAdModal } from '@/components/MilestoneAdModal';
 import { AssetAlbumsModal } from '@/components/AssetAlbumsModal';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AppState, Platform, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions, type LayoutChangeEvent } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Linking from 'expo-linking';
@@ -42,6 +43,11 @@ export default function ClassifyScreen() {
   const [screenHeight, setScreenHeight] = useState(windowHeight);
   const bottomLimit = Math.floor(Math.max(0, screenHeight - insets.top - insets.bottom) * 0.25);
   const bottomControls = useRef<ComponentRef<typeof View>>(null);
+  const rootRef = useRef<ComponentRef<typeof SafeAreaView>>(null);
+  const rootOrigin = useRef({ x: 0, y: 0 });
+  const simCursorX = useSharedValue(0);
+  const simCursorY = useSharedValue(0);
+  const simCursorVisible = useSharedValue(0);
   const [permission, requestPermission, getPermission] = usePermissions();
   const [pickerVisible, setPickerVisible] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -52,6 +58,11 @@ export default function ClassifyScreen() {
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const albumBar = useRef<AlbumBarHandle>(null);
   const [bottomBlockHeight, setBottomBlockHeight] = useState(0);
+  const measureRootOrigin = useCallback(() => {
+    rootRef.current?.measureInWindow((x: number, y: number) => {
+      rootOrigin.current = { x, y };
+    });
+  }, []);
   const measureBottom = useCallback(() => {
     bottomControls.current?.measureInWindow((x, y, width, height) => {
       albumBar.current?.setViewport({ x, y, width, height });
@@ -61,14 +72,43 @@ export default function ClassifyScreen() {
   const onBottomLayout = useCallback((event: LayoutChangeEvent) => {
     setBottomBlockHeight(event.nativeEvent.layout.height);
   }, []);
-  const finishDrag = useCallback(() => { albumBar.current?.setPointer(null); setDropMode(false); setHighlightId(null); }, []);
-  const startDrag = useCallback(() => { setHighlightId(null); setDropMode(true); }, []);
-  const moveDrag = useCallback((point: { x: number; y: number }) => albumBar.current?.setPointer(point), []);
   const [emptyFinishVisible, setEmptyFinishVisible] = useState(false);
   const [inspectVisible, setInspectVisible] = useState(false);
+  const [videoMuted, setVideoMuted] = useState(false);
   const session = useSession();
   const { targets, selectedTargetId, downTargetId, shortcutIds, selectDownTarget, refreshTargets } = useTargets();
-  const { gestureSettings } = usePreferences();
+  const { gestureSettings, swipeSpeed, highSensitivity } = usePreferences();
+  const finishDrag = useCallback(() => {
+    albumBar.current?.setPointer(null);
+    simCursorVisible.value = 0;
+    setDropMode(false);
+    setHighlightId(null);
+  }, [simCursorVisible]);
+  const startDrag = useCallback(() => {
+    measureRootOrigin();
+    setHighlightId(null);
+    setDropMode(true);
+  }, [measureRootOrigin]);
+  const moveDrag = useCallback(
+    (point: { x: number; y: number }) => {
+      albumBar.current?.setPointer(point);
+      if (highSensitivity) {
+        simCursorX.value = point.x - rootOrigin.current.x;
+        simCursorY.value = point.y - rootOrigin.current.y;
+        simCursorVisible.value = 1;
+      } else {
+        simCursorVisible.value = 0;
+      }
+    },
+    [highSensitivity, simCursorX, simCursorY, simCursorVisible],
+  );
+  const simCursorStyle = useAnimatedStyle(() => ({
+    opacity: simCursorVisible.value,
+    transform: [
+      { translateX: simCursorX.value - 13 },
+      { translateY: simCursorY.value - 13 },
+    ],
+  }));
   const { sortedCount, milestoneVisible, dismissMilestone } = useMilestoneTracker(session.sessionId, session.processedCount);
 
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -334,7 +374,14 @@ export default function ClassifyScreen() {
   }
 
   return (
-    <SafeAreaView edges={['top', 'left', 'right', 'bottom']} style={[styles.root, { backgroundColor: bg }]} onLayout={(event) => setScreenHeight(event.nativeEvent.layout.height)}>
+    <SafeAreaView
+      ref={rootRef}
+      edges={['top', 'left', 'right', 'bottom']}
+      style={[styles.root, { backgroundColor: bg }]}
+      onLayout={(event) => {
+        setScreenHeight(event.nativeEvent.layout.height);
+        measureRootOrigin();
+      }}>
       {/* 頂部導覽列：來源相簿選擇 ＋ 設定 ＋ 結束整理 */}
       <View style={[styles.header, { borderColor: border }]}>
         <Pressable onPress={() => setPickerVisible(true)} style={styles.sourceBtn} hitSlop={8}>
@@ -420,6 +467,10 @@ export default function ClassifyScreen() {
             downTargetTitle={downTargetTitle}
             canSwipeUp={selectedTargetId !== null}
             gestureSettings={gestureSettings}
+            swipeSpeed={swipeSpeed}
+            highSensitivity={highSensitivity}
+            videoMuted={videoMuted}
+            onToggleVideoMuted={() => setVideoMuted((prev) => !prev)}
             onSwipeUp={handleSwipeUp}
             onSwipeRight={handleTrash}
             onSwipeLeft={handleSkip}
@@ -526,6 +577,17 @@ export default function ClassifyScreen() {
         sortedCount={sortedCount}
         onClose={dismissMilestone}
       />
+
+      {highSensitivity ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.simCursorRing,
+            highlightId !== null && styles.simCursorRingActive,
+            simCursorStyle,
+          ]}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -662,4 +724,25 @@ const styles = StyleSheet.create({
   resumePrimary: { borderRadius: 10, paddingVertical: 14, alignItems: 'center' },
   resumeGhost: { borderWidth: 1.5, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   resumeNote: { fontSize: 11, textAlign: 'center', lineHeight: 16 },
+  simCursorRing: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 2.2,
+    borderColor: 'rgba(255,255,255,0.82)',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.35,
+    shadowRadius: 3,
+    elevation: 20,
+    zIndex: 30,
+  },
+  simCursorRingActive: {
+    borderColor: '#FFFFFF',
+    backgroundColor: 'rgba(22,139,255,0.28)',
+  },
 });

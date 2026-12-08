@@ -103,7 +103,12 @@ export function ActiveSessionsSection({
 
   return (
     <>
-      <Text style={[styles.label, { color: muted }]}>{t('settings.progressSection')}</Text>
+      <View style={styles.sectionHeader}>
+        <Text style={[styles.label, { color: muted }]}>{t('settings.progressSection')}</Text>
+        <Pressable accessibilityRole="button" onPress={() => setClearAllVisible(true)} hitSlop={8}>
+          <Text style={[styles.clearText, { color: danger }]}>{t('settings.clearHistoryShort')}</Text>
+        </Pressable>
+      </View>
       <View style={[styles.card, { borderColor: border, backgroundColor: card }]}>
         {records.length === 0 ? (
           <Text style={[styles.emptyText, { color: muted }]}>{t('settings.noActiveProgress')}</Text>
@@ -149,9 +154,6 @@ export function ActiveSessionsSection({
           })
         )}
       </View>
-      <Pressable onPress={() => setClearAllVisible(true)} style={styles.clearRow}>
-        <Text style={[styles.clearText, { color: danger }]}>{t('settings.clearAllHistoryLink')}</Text>
-      </Pressable>
 
       <ConfirmDialog
         visible={discardTarget !== null}
@@ -190,11 +192,17 @@ export function ActiveSessionsSection({
 }
 
 const styles = StyleSheet.create({
-  label: { fontSize: 12, marginTop: 8 },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 8,
+  },
+  label: { fontSize: 12 },
   card: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 14 },
   rowText: { fontSize: 15 },
-  emptyText: { fontSize: 13, paddingVertical: 12 },
-  recordRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 10 },
+  emptyText: { fontSize: 13, paddingVertical: 10 },
+  recordRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, gap: 10 },
   recordText: { flex: 1, flexShrink: 1, minWidth: 0, gap: 2 },
   recordTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   recordDate: { fontSize: 15, fontWeight: '700', flexShrink: 1 },
@@ -212,6 +220,5 @@ const styles = StyleSheet.create({
     minWidth: 54,
   },
   miniBtnText: { fontSize: 12, fontWeight: '700' },
-  clearRow: { alignItems: 'center', paddingVertical: 10 },
-  clearText: { fontSize: 13 },
+  clearText: { fontSize: 12, fontWeight: '600' },
 });

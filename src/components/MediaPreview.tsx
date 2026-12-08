@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Image as RNImage, PixelRatio, StyleSheet, Text, View } from 'react-native';
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
@@ -82,12 +82,43 @@ export function useMediaLoadStage(item: ClassifyItem | null) {
   return { stage, activeUri, handleLoadError, retryLoad };
 }
 
-export function VideoPreview({ uri, width, height, controls }: { uri: string; width: number; height: number; controls: boolean }) {
+export function VideoPreview({
+  uri,
+  width,
+  height,
+  controls,
+  playing = true,
+  muted = false,
+}: {
+  uri: string;
+  width: number;
+  height: number;
+  controls: boolean;
+  playing?: boolean;
+  muted?: boolean;
+}) {
   const player = useVideoPlayer(uri, (p) => {
     p.loop = true;
-    p.muted = true;
-    p.play();
+    p.muted = muted;
+    if (playing) {
+      p.play();
+    } else {
+      p.pause();
+    }
   });
+
+  useEffect(() => {
+    player.muted = muted;
+  }, [player, muted]);
+
+  useEffect(() => {
+    if (playing) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [player, playing]);
+
   return <VideoView player={player} style={{ width, height, borderRadius: 12 }} contentFit="contain" nativeControls={controls} />;
 }
 
@@ -98,13 +129,24 @@ interface MediaPreviewProps {
   stage: RenderStage;
   activeUri: string;
   onLoadError: (failedStage: RenderStage) => void;
+  videoPlaying?: boolean;
+  videoMuted?: boolean;
 }
 
 /**
  * 照片／影片媒體預覽元件：
  * 圖片依 RenderStage 執行四階段降級渲染，影片以靜音循環 VideoPreview 呈現並疊加長度徽章。
  */
-export function MediaPreview({ item, width, height, stage, activeUri, onLoadError }: MediaPreviewProps) {
+export function MediaPreview({
+  item,
+  width,
+  height,
+  stage,
+  activeUri,
+  onLoadError,
+  videoPlaying = true,
+  videoMuted = false,
+}: MediaPreviewProps) {
   const { bg, muted } = useTheme();
   const { t } = useTranslation();
 
@@ -116,7 +158,14 @@ export function MediaPreview({ item, width, height, stage, activeUri, onLoadErro
   return (
     <>
       {item.mediaType === 'video' ? (
-        <VideoPreview uri={activeUri} width={width} height={height} controls={false} />
+        <VideoPreview
+          uri={activeUri}
+          width={width}
+          height={height}
+          controls={false}
+          playing={videoPlaying}
+          muted={videoMuted}
+        />
       ) : stage === 'exhausted' ? (
         <View style={[styles.loadFailed, { width, height, backgroundColor: bg }]}>
           <Text style={{ color: muted, textAlign: 'center' }}>{t('classifyPhoto.loadFailed')}</Text>

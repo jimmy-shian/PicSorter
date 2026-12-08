@@ -21,7 +21,8 @@ import {
 import { bindCrashGuardDb, installGlobalErrorHandler } from '@/lib/crash-guard';
 import { PreferencesProvider, usePreferences } from '@/lib/preferences-context';
 import { TargetsProvider } from '@/lib/targets-context';
-import { SessionProvider, useSession } from '@/lib/session-context';
+import { SessionProvider } from '@/lib/session-context';
+import { resolveTutorialModalVisible } from '@/lib/tutorial';
 import { ThemeProvider, useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 
@@ -33,10 +34,10 @@ function ThemedStack() {
   const [showSplash, setShowSplash] = useState(true);
   const [splashSettled, setSplashSettled] = useState(false);
   const [announcement, setAnnouncement] = useState<StudioAnnouncement | null>(null);
+  const [announcementSettled, setAnnouncementSettled] = useState(true);
   const { dark, bg, text } = useTheme();
   const { t } = useTranslation();
   const db = useSQLiteContext();
-  const { boot } = useSession();
   const { tutorialVisible, setTutorialVisible } = usePreferences();
 
   useEffect(() => {
@@ -45,7 +46,19 @@ function ThemedStack() {
     return () => clearTimeout(timer);
   }, [showSplash]);
 
+  useEffect(() => {
+    if (announcement !== null || announcementSettled) return;
+    const timer = setTimeout(() => setAnnouncementSettled(true), 200);
+    return () => clearTimeout(timer);
+  }, [announcement, announcementSettled]);
+
   const isSplashSettled = !showSplash && splashSettled;
+  const isTutorialModalVisible = resolveTutorialModalVisible({
+    splashSettled: isSplashSettled,
+    announcementVisible: announcement !== null,
+    announcementSettled,
+    tutorialVisible,
+  });
 
   useEffect(() => {
     bindCrashGuardDb(db);
@@ -98,11 +111,12 @@ function ThemedStack() {
           if (announcement) {
             void markAnnouncementDismissed(db, announcement);
           }
+          setAnnouncementSettled(false);
           setAnnouncement(null);
         }}
       />
       <SpotlightTutorial
-        visible={isSplashSettled && announcement === null && tutorialVisible && boot === 'ready'}
+        visible={isTutorialModalVisible}
         onClose={() => setTutorialVisible(false)}
       />
     </>

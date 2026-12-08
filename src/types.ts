@@ -43,3 +43,4 @@ export type GestureAction = 'album' | 'trash' | 'skip' | 'inspect' | 'none';
 export type GestureDirection = 'up' | 'down' | 'left' | 'right';
 export type GestureSettings = Record<GestureDirection, GestureAction>;
 export type MoveConfirmMode = 'once' | 'each';
+export type SwipeSpeed = 'normal' | 'fast' | 'instant';

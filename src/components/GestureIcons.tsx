@@ -236,3 +236,59 @@ export function EyeOffIcon({ size = 18, color = '#000' }: CircleIconProps) {
     </Svg>
   );
 }
+
+export function PlayIcon({ size = 18, color = '#fff' }: CircleIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M7 5.5L19 12L7 18.5V5.5Z" fill={color} />
+    </Svg>
+  );
+}
+
+export function PauseIcon({ size = 18, color = '#fff' }: CircleIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M7 5H10.5V19H7V5ZM13.5 5H17V19H13.5V5Z" fill={color} />
+    </Svg>
+  );
+}
+
+export function VolumeOnIcon({ size = 18, color = '#fff' }: CircleIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 9.5H8L13 5V19L8 14.5H4V9.5Z"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+        fill={color}
+      />
+      <Path
+        d="M16.5 8.5C17.8 9.8 17.8 14.2 16.5 15.5M19.2 6C21.6 8.8 21.6 15.2 19.2 18"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function VolumeOffIcon({ size = 18, color = '#fff' }: CircleIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M4 9.5H8L13 5V19L8 14.5H4V9.5Z"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinejoin="round"
+        fill={color}
+      />
+      <Path
+        d="M16.5 9.5L21 14.5M21 9.5L16.5 14.5"
+        stroke={color}
+        strokeWidth={1.8}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}

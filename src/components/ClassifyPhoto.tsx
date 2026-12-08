@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
@@ -13,16 +13,17 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useTheme } from '@/lib/theme';
 import { useTranslation } from '@/hooks/useTranslation';
-import type { ClassifyItem, GestureAction, GestureSettings } from '@/types';
-import { ArrowCircle } from '@/components/GestureIcons';
+import { computeSimulatedDrag, resolveSwipePhysics } from '@/lib/swipe-physics';
+import type { ClassifyItem, GestureAction, GestureSettings, SwipeSpeed } from '@/types';
+import { ArrowCircle, PauseIcon, PlayIcon, VolumeOffIcon, VolumeOnIcon } from '@/components/GestureIcons';
 import { MediaPreview, useMediaLoadStage } from '@/components/MediaPreview';
 import { openSystemPhotoViewer } from '@/lib/system-viewer';
 
-/** 觸發門檻（px） */
-const UP_THRESHOLD = -85;
-const DOWN_THRESHOLD = 85;
-const H_THRESHOLD = 90;
 const FLY_DISTANCE = 680;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+const DOUBLE_TAP_ZOOM = 2.5;
+const ZOOM_ACTIVE_THRESHOLD = 1.05;
 
 export interface DragPoint {
   x: number;
@@ -36,6 +37,10 @@ interface Props {
   downTargetTitle?: string | null;
   canSwipeUp: boolean;
   gestureSettings?: GestureSettings;
+  swipeSpeed?: SwipeSpeed;
+  highSensitivity?: boolean;
+  videoMuted?: boolean;
+  onToggleVideoMuted?: () => void;
   onSwipeUp: () => void;
   onSwipeRight?: () => void;
   onSwipeLeft?: () => void;
@@ -50,10 +55,20 @@ interface Props {
   highlightTitle?: string | null;
 }
 
-function snapBack(tx: SharedValue<number>, ty: SharedValue<number>) {
+function snapBack(
+  tx: SharedValue<number>,
+  ty: SharedValue<number>,
+  damping: number,
+  stiffness: number,
+) {
   'worklet';
-  tx.value = withSpring(0, { damping: 18, stiffness: 220 });
-  ty.value = withSpring(0, { damping: 18, stiffness: 220 });
+  tx.value = withSpring(0, { damping, stiffness });
+  ty.value = withSpring(0, { damping, stiffness });
+}
+
+function clampValue(value: number, min: number, max: number) {
+  'worklet';
+  return Math.min(max, Math.max(min, value));
 }
 
 export function ClassifyPhoto({
@@ -62,6 +77,10 @@ export function ClassifyPhoto({
   downTargetTitle,
   canSwipeUp,
   gestureSettings = { up: 'album', down: 'inspect', left: 'skip', right: 'trash' },
+  swipeSpeed = 'normal',
+  highSensitivity = false,
+  videoMuted = false,
+  onToggleVideoMuted,
   onSwipeUp,
   onSwipeRight,
   onSwipeLeft,
@@ -72,24 +91,66 @@ export function ClassifyPhoto({
 }: Props) {
   const { bg, muted } = useTheme();
   const { t } = useTranslation();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const physics = useMemo(
+    () => resolveSwipePhysics(swipeSpeed, highSensitivity),
+    [swipeSpeed, highSensitivity],
+  );
+  const pointerBounds = useMemo(
+    () => (highSensitivity ? { width: windowWidth, height: windowHeight, margin: 12 } : undefined),
+    [highSensitivity, windowWidth, windowHeight],
+  );
 
   const [area, setArea] = useState({ width: 0, height: 0 });
+  const [zoomed, setZoomed] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(true);
   const { stage, activeUri, handleLoadError, retryLoad } = useMediaLoadStage(item);
+  const isVideo = item?.mediaType === 'video';
 
   const tx = useSharedValue(0);
   const ty = useSharedValue(0);
   const lock = useSharedValue(false);
+  const scale = useSharedValue(MIN_ZOOM);
+  const savedScale = useSharedValue(MIN_ZOOM);
+  const zoomPanX = useSharedValue(0);
+  const zoomPanY = useSharedValue(0);
+  const savedZoomPanX = useSharedValue(0);
+  const savedZoomPanY = useSharedValue(0);
+  const panModeZoom = useSharedValue(false);
+  const hoveringAlbum = useSharedValue(false);
 
-  /**
-   * 點按照片 → 打開手機「內建相片檢視」（Android Intent ACTION_VIEW）。
-   * 縮放、雙擊、拖曳、全螢幕全部由系統檢視器原生處理，
-   * App 不再自製縮放器（自製 pinch 在 Modal 內曾出現斷線與掉幀）。
-   */
+  useEffect(() => {
+    hoveringAlbum.value = Boolean(highlightTitle);
+  }, [highlightTitle, hoveringAlbum]);
+
+  const aspect = item && item.width && item.height ? item.width / item.height : 1;
+  const maxW = Math.max(1, area.width - 16);
+  const maxH = Math.max(1, area.height - 16);
+  let w = maxW;
+  let h = w / aspect;
+  if (h > maxH) {
+    h = maxH;
+    w = h * aspect;
+  }
+
+  const resetZoom = useCallback(() => {
+    scale.value = withTiming(MIN_ZOOM, { duration: 160 });
+    zoomPanX.value = withTiming(0, { duration: 160 });
+    zoomPanY.value = withTiming(0, { duration: 160 });
+    savedScale.value = MIN_ZOOM;
+    savedZoomPanX.value = 0;
+    savedZoomPanY.value = 0;
+    setZoomed(false);
+  }, [scale, zoomPanX, zoomPanY, savedScale, savedZoomPanX, savedZoomPanY]);
+
   const openSystemViewer = useCallback(async () => {
     if (!item) return;
     if (stage === 'exhausted') {
       retryLoad();
       return;
+    }
+    if (item.mediaType === 'video') {
+      setVideoPlaying(false);
     }
     try {
       await openSystemPhotoViewer(item.assetId, activeUri || item.uri, item.mediaType);
@@ -111,20 +172,27 @@ export function ClassifyPhoto({
       else if (action === 'trash') await handleRight();
       else if (action === 'skip') await (onSwipeLeft ?? handleRight)();
     } catch { onError(); }
-    finally { snapBack(tx, ty); lock.value = false; onDragCancel(); }
-  }, [onSwipeUp, onSwipeDown, handleRight, onSwipeLeft, onError, tx, ty, lock, onDragCancel]);
+    finally { snapBack(tx, ty, physics.springDamping, physics.springStiffness); lock.value = false; onDragCancel(); }
+  }, [onSwipeUp, onSwipeDown, handleRight, onSwipeLeft, onError, tx, ty, lock, onDragCancel, physics.springDamping, physics.springStiffness]);
 
   const dispatchAction = useCallback((action: GestureAction, flyX: number, flyY: number): boolean => {
-    if (action === 'none') { snapBack(tx, ty); return false; }
-    if (action === 'album' && !canSwipeUp) { snapBack(tx, ty); onNeedTarget(); return false; }
+    if (action === 'none') {
+      snapBack(tx, ty, physics.springDamping, physics.springStiffness);
+      return false;
+    }
+    if (action === 'album' && !canSwipeUp) {
+      snapBack(tx, ty, physics.springDamping, physics.springStiffness);
+      onNeedTarget();
+      return false;
+    }
     lock.value = true;
-    tx.value = withTiming(flyX, { duration: 220 });
-    ty.value = withTiming(flyY, { duration: 220 }, (done) => {
+    tx.value = withTiming(flyX, { duration: physics.flyDuration });
+    ty.value = withTiming(flyY, { duration: physics.flyDuration }, (done) => {
       if (done) runOnJS(completeSwipe)(action);
       else lock.value = false;
     });
     return true;
-  }, [canSwipeUp, onNeedTarget, completeSwipe, lock, tx, ty]);
+  }, [canSwipeUp, onNeedTarget, completeSwipe, lock, tx, ty, physics.flyDuration, physics.springDamping, physics.springStiffness]);
 
   const handleDropOrSwipeDown = useCallback(
     async ({ x, y, dy, vy, horizontal }: { x: number; y: number; dy: number; vy: number; horizontal: boolean }) => {
@@ -133,88 +201,243 @@ export function ClassifyPhoto({
         const dropped = await onDrop({ x, y });
         if (dropped) {
           keepLocked = true;
-          // 成功放入相簿：執行動畫縮小入庫
-          tx.value = withTiming(0, { duration: 140 });
-          ty.value = withTiming(FLY_DISTANCE, { duration: 180 }, (done) => {
+          tx.value = withTiming(0, { duration: physics.dropXDuration });
+          ty.value = withTiming(FLY_DISTANCE, { duration: physics.dropYDuration }, (done) => {
             lock.value = false;
-            if (done) snapBack(tx, ty);
+            if (done) snapBack(tx, ty, physics.springDamping, physics.springStiffness);
           });
           return;
         }
 
-        // 未命中相簿：檢查是否符合快速向下滑動手勢
-        if (!horizontal && dy > 0 && (dy > DOWN_THRESHOLD || (vy > 900 && dy > 40))) {
+        if (
+          !horizontal &&
+          dy > 0 &&
+          (dy > physics.downThreshold || (vy > physics.velocityThreshold && dy > physics.velocityMinDistance))
+        ) {
           keepLocked = dispatchAction(gestureSettings.down, 0, FLY_DISTANCE);
           return;
         }
 
-        // 未達成任何動作：平滑彈回原位
-        snapBack(tx, ty);
+        snapBack(tx, ty, physics.springDamping, physics.springStiffness);
       } catch {
         onError();
-        snapBack(tx, ty);
+        snapBack(tx, ty, physics.springDamping, physics.springStiffness);
       } finally {
         if (!keepLocked) lock.value = false;
         onDragCancel();
       }
     },
-    [dispatchAction, gestureSettings.down, lock, onDragCancel, onDrop, onError, tx, ty],
+    [dispatchAction, gestureSettings.down, lock, onDragCancel, onDrop, onError, tx, ty, physics],
   );
 
-  // 單指滑動手勢（同時支援四向快速滑動分類與直接拖曳放入底部相簿晶片，完全不需長按）
+  const pinch = useMemo(
+    () =>
+      Gesture.Pinch()
+        .enabled(!isVideo)
+        .onStart(() => {
+          savedScale.value = scale.value;
+          savedZoomPanX.value = zoomPanX.value;
+          savedZoomPanY.value = zoomPanY.value;
+          if (tx.value !== 0 || ty.value !== 0) {
+            tx.value = 0;
+            ty.value = 0;
+            runOnJS(onDragCancel)();
+          }
+        })
+        .onUpdate((e) => {
+          if (lock.value) return;
+          scale.value = clampValue(savedScale.value * e.scale, 0.85, MAX_ZOOM);
+        })
+        .onEnd(() => {
+          if (scale.value <= ZOOM_ACTIVE_THRESHOLD) {
+            scale.value = withTiming(MIN_ZOOM, { duration: 150 });
+            zoomPanX.value = withTiming(0, { duration: 150 });
+            zoomPanY.value = withTiming(0, { duration: 150 });
+            savedScale.value = MIN_ZOOM;
+            savedZoomPanX.value = 0;
+            savedZoomPanY.value = 0;
+            runOnJS(setZoomed)(false);
+          } else {
+            const clampedScale = clampValue(scale.value, MIN_ZOOM, MAX_ZOOM);
+            const maxX = Math.max(0, (w * (clampedScale - 1)) / 2);
+            const maxY = Math.max(0, (h * (clampedScale - 1)) / 2);
+            scale.value = clampedScale;
+            savedScale.value = clampedScale;
+            zoomPanX.value = withTiming(clampValue(zoomPanX.value, -maxX, maxX), { duration: 120 });
+            zoomPanY.value = withTiming(clampValue(zoomPanY.value, -maxY, maxY), { duration: 120 });
+            savedZoomPanX.value = clampValue(zoomPanX.value, -maxX, maxX);
+            savedZoomPanY.value = clampValue(zoomPanY.value, -maxY, maxY);
+            runOnJS(setZoomed)(true);
+          }
+        }),
+    [isVideo, lock, scale, savedScale, zoomPanX, zoomPanY, savedZoomPanX, savedZoomPanY, tx, ty, onDragCancel, w, h],
+  );
+
   const pan = useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetX([-10, 10])
-        .activeOffsetY([-10, 10])
+        .maxPointers(1)
+        .activeOffsetX([-physics.activationOffset, physics.activationOffset])
+        .activeOffsetY([-physics.activationOffset, physics.activationOffset])
         .onStart(() => {
+          if (!isVideo && scale.value > ZOOM_ACTIVE_THRESHOLD) {
+            panModeZoom.value = true;
+            savedZoomPanX.value = zoomPanX.value;
+            savedZoomPanY.value = zoomPanY.value;
+            return;
+          }
+          panModeZoom.value = false;
           runOnJS(onDragStart)();
         })
         .onUpdate((e) => {
           if (lock.value) return;
-          tx.value = e.translationX;
-          ty.value = e.translationY;
-          runOnJS(onDragMove)({ x: e.absoluteX, y: e.absoluteY });
+          if (panModeZoom.value) {
+            const maxX = Math.max(0, (w * (scale.value - 1)) / 2);
+            const maxY = Math.max(0, (h * (scale.value - 1)) / 2);
+            zoomPanX.value = clampValue(savedZoomPanX.value + e.translationX, -maxX, maxX);
+            zoomPanY.value = clampValue(savedZoomPanY.value + e.translationY, -maxY, maxY);
+            return;
+          }
+          const drag = computeSimulatedDrag(
+            e.absoluteX,
+            e.absoluteY,
+            e.translationX,
+            e.translationY,
+            physics,
+            pointerBounds,
+          );
+          tx.value = drag.tx;
+          ty.value = drag.ty;
+          runOnJS(onDragMove)({ x: drag.pointerX, y: drag.pointerY });
         })
         .onEnd((e) => {
           if (lock.value) return;
+          if (panModeZoom.value) {
+            savedZoomPanX.value = zoomPanX.value;
+            savedZoomPanY.value = zoomPanY.value;
+            panModeZoom.value = false;
+            return;
+          }
           const dx = e.translationX;
           const dy = e.translationY;
           const vx = e.velocityX ?? 0;
           const vy = e.velocityY ?? 0;
-          const horizontal = Math.abs(dx) >= Math.abs(dy);
+          const drag = computeSimulatedDrag(e.absoluteX, e.absoluteY, dx, dy, physics, pointerBounds);
+          const horizontal = Math.abs(drag.tx) >= Math.abs(drag.ty);
 
-          // 1. 向上滑動：放入上滑目標相簿
-          if (!horizontal && dy < 0 && (dy < UP_THRESHOLD || (vy < -900 && dy < -40))) {
+          if (hoveringAlbum.value) {
+            lock.value = true;
+            runOnJS(handleDropOrSwipeDown)({
+              x: drag.pointerX,
+              y: drag.pointerY,
+              dy,
+              vy,
+              horizontal,
+            });
+            return;
+          }
+
+          if (
+            !horizontal &&
+            dy < 0 &&
+            (dy < physics.upThreshold || (vy < -physics.velocityThreshold && dy < -physics.velocityMinDistance))
+          ) {
             runOnJS(dispatchAction)(gestureSettings.up, 0, -FLY_DISTANCE);
             return;
           }
-          // 2. 向右滑動：捨棄（移至垃圾桶）
-          if (horizontal && dx > 0 && (dx > H_THRESHOLD || (vx > 900 && dx > 40))) {
+          if (
+            horizontal &&
+            dx > 0 &&
+            (dx > physics.horizontalThreshold || (vx > physics.velocityThreshold && dx > physics.velocityMinDistance))
+          ) {
             runOnJS(dispatchAction)(gestureSettings.right, FLY_DISTANCE, 0);
             return;
           }
-          // 3. 向左滑動：略過
-          if (horizontal && dx < 0 && (-dx > H_THRESHOLD || (vx < -900 && -dx > 40))) {
+          if (
+            horizontal &&
+            dx < 0 &&
+            (-dx > physics.horizontalThreshold || (vx < -physics.velocityThreshold && -dx > physics.velocityMinDistance))
+          ) {
             runOnJS(dispatchAction)(gestureSettings.left, -FLY_DISTANCE, 0);
             return;
           }
 
-          // 4. 下方拖曳 / 下滑：
-          // 優先檢查是否放置在底部相簿晶片上！不需長按，直接拖曳放開即觸發放入相簿！
           lock.value = true;
-          runOnJS(handleDropOrSwipeDown)({ x: e.absoluteX, y: e.absoluteY, dy, vy, horizontal });
+          runOnJS(handleDropOrSwipeDown)({
+            x: drag.pointerX,
+            y: drag.pointerY,
+            dy,
+            vy,
+            horizontal,
+          });
         })
         .onFinalize(() => {
+          if (panModeZoom.value) {
+            panModeZoom.value = false;
+            return;
+          }
           if (!lock.value) {
-            if (tx.value !== 0 || ty.value !== 0) snapBack(tx, ty);
+            if (tx.value !== 0 || ty.value !== 0) {
+              snapBack(tx, ty, physics.springDamping, physics.springStiffness);
+            }
             runOnJS(onDragCancel)();
           }
         }),
-    [dispatchAction, gestureSettings, lock, tx, ty, handleDropOrSwipeDown, onDragStart, onDragMove, onDragCancel],
+    [
+      isVideo,
+      scale,
+      panModeZoom,
+      savedZoomPanX,
+      savedZoomPanY,
+      zoomPanX,
+      zoomPanY,
+      w,
+      h,
+      dispatchAction,
+      gestureSettings,
+      lock,
+      tx,
+      ty,
+      handleDropOrSwipeDown,
+      onDragStart,
+      onDragMove,
+      onDragCancel,
+      physics,
+      pointerBounds,
+      hoveringAlbum,
+    ],
   );
 
-  const tap = useMemo(
+  const doubleTap = useMemo(
+    () =>
+      Gesture.Tap()
+        .enabled(!isVideo)
+        .numberOfTaps(2)
+        .maxDelay(220)
+        .onEnd((_e, success) => {
+          if (!success || lock.value) return;
+          if (scale.value > ZOOM_ACTIVE_THRESHOLD) {
+            scale.value = withTiming(MIN_ZOOM, { duration: 160 });
+            zoomPanX.value = withTiming(0, { duration: 160 });
+            zoomPanY.value = withTiming(0, { duration: 160 });
+            savedScale.value = MIN_ZOOM;
+            savedZoomPanX.value = 0;
+            savedZoomPanY.value = 0;
+            runOnJS(setZoomed)(false);
+          } else {
+            scale.value = withTiming(DOUBLE_TAP_ZOOM, { duration: 180 });
+            savedScale.value = DOUBLE_TAP_ZOOM;
+            zoomPanX.value = withTiming(0, { duration: 180 });
+            zoomPanY.value = withTiming(0, { duration: 180 });
+            savedZoomPanX.value = 0;
+            savedZoomPanY.value = 0;
+            runOnJS(setZoomed)(true);
+          }
+        }),
+    [isVideo, lock, scale, savedScale, zoomPanX, zoomPanY, savedZoomPanX, savedZoomPanY],
+  );
+
+  const singleTap = useMemo(
     () =>
       Gesture.Tap().onEnd((_e, success) => {
         if (success) runOnJS(openSystemViewer)();
@@ -222,28 +445,37 @@ export function ClassifyPhoto({
     [openSystemViewer],
   );
 
-  const composed = useMemo(() => Gesture.Race(pan, tap), [pan, tap]);
+  const composed = useMemo(() => {
+    const tapGesture = isVideo ? singleTap : Gesture.Exclusive(doubleTap, singleTap);
+    return Gesture.Race(Gesture.Simultaneous(pinch, pan), tapGesture);
+  }, [isVideo, pinch, pan, doubleTap, singleTap]);
 
   const cardStyle = useAnimatedStyle(() => {
-    // 當卡片往下拖曳（ty.value > 0）時，卡片平滑縮小為精緻懸浮縮圖（scale 0.46），
-    // 解決覆蓋底部相簿按鈕的問題，讓使用者能清楚看見下方 4 個相簿並準確對位！
-    const dragScale = interpolate(ty.value, [0, 45, 180], [1, 0.88, 0.46], Extrapolation.CLAMP);
-    const dragOpacity = interpolate(ty.value, [0, 180, 360], [1, 0.96, 0.88], Extrapolation.CLAMP);
+    const isCurrentlyZoomed = scale.value > ZOOM_ACTIVE_THRESHOLD;
+    const dragScale = isCurrentlyZoomed
+      ? 1
+      : interpolate(ty.value, [0, 45, 180], [1, 0.88, 0.46], Extrapolation.CLAMP);
+    const dragOpacity = isCurrentlyZoomed
+      ? 1
+      : interpolate(ty.value, [0, 180, 360], [1, 0.96, 0.88], Extrapolation.CLAMP);
 
     return {
       transform: [
-        { translateX: tx.value },
-        { translateY: ty.value },
+        { translateX: tx.value + zoomPanX.value },
+        { translateY: ty.value + zoomPanY.value },
         {
-          rotate: `${interpolate(tx.value, [-320, 320], [-12, 12], Extrapolation.CLAMP)}deg`,
+          rotate: isCurrentlyZoomed
+            ? '0deg'
+            : `${interpolate(tx.value, [-320, 320], [-12, 12], Extrapolation.CLAMP)}deg`,
         },
-        { scale: dragScale },
+        { scale: dragScale * scale.value },
       ],
       opacity: dragOpacity,
     };
   });
 
   const upHintStyle = useAnimatedStyle(() => {
+    if (scale.value > ZOOM_ACTIVE_THRESHOLD) return { opacity: 0, borderWidth: 0 };
     const ax = Math.abs(tx.value);
     const ay = Math.abs(ty.value);
     const dominant = ty.value < 0 && ay > ax;
@@ -255,6 +487,7 @@ export function ClassifyPhoto({
     };
   });
   const rightHintStyle = useAnimatedStyle(() => {
+    if (scale.value > ZOOM_ACTIVE_THRESHOLD) return { opacity: 0 };
     const ax = Math.abs(tx.value);
     const ay = Math.abs(ty.value);
     const dominant = tx.value > 0 && ax >= ay;
@@ -265,6 +498,7 @@ export function ClassifyPhoto({
     };
   });
   const leftHintStyle = useAnimatedStyle(() => {
+    if (scale.value > ZOOM_ACTIVE_THRESHOLD) return { opacity: 0 };
     const ax = Math.abs(tx.value);
     const ay = Math.abs(ty.value);
     const dominant = tx.value < 0 && ax >= ay;
@@ -275,6 +509,7 @@ export function ClassifyPhoto({
     };
   });
   const downHintStyle = useAnimatedStyle(() => {
+    if (scale.value > ZOOM_ACTIVE_THRESHOLD) return { opacity: 0, borderWidth: 0 };
     const ax = Math.abs(tx.value);
     const ay = Math.abs(ty.value);
     const dominant = ty.value > 0 && ay > ax;
@@ -292,16 +527,6 @@ export function ClassifyPhoto({
         <Text style={{ color: muted }}>{t('home.noMorePhotos')}</Text>
       </View>
     );
-  }
-
-  const aspect = item.width && item.height ? item.width / item.height : 1;
-  const maxW = Math.max(1, area.width - 16);
-  const maxH = Math.max(1, area.height - 16);
-  let w = maxW;
-  let h = w / aspect;
-  if (h > maxH) {
-    h = maxH;
-    w = h * aspect;
   }
 
   // 取得各方向文案
@@ -330,6 +555,8 @@ export function ClassifyPhoto({
         stage={stage}
         activeUri={activeUri}
         onLoadError={handleLoadError}
+        videoPlaying={videoPlaying}
+        videoMuted={videoMuted}
       />
     </Animated.View>
   );
@@ -380,10 +607,40 @@ export function ClassifyPhoto({
       ) : null}
 
       <GestureDetector gesture={composed}>
-        <Animated.View style={styles.touchArea} collapsable={false}>
+        <Animated.View style={[styles.touchArea, zoomed && styles.touchAreaZoomed]} collapsable={false}>
           {body}
         </Animated.View>
       </GestureDetector>
+
+      {isVideo ? (
+        <View style={styles.mediaControls} pointerEvents="box-none">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={videoPlaying ? t('classifyPhoto.accessibilityPause') : t('classifyPhoto.accessibilityPlay')}
+            onPress={() => setVideoPlaying((prev) => !prev)}
+            hitSlop={8}
+            style={styles.mediaControlBtn}>
+            {videoPlaying ? <PauseIcon size={17} color="#fff" /> : <PlayIcon size={17} color="#fff" />}
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={videoMuted ? t('classifyPhoto.accessibilityUnmute') : t('classifyPhoto.accessibilityMute')}
+            onPress={() => onToggleVideoMuted?.()}
+            hitSlop={8}
+            style={styles.mediaControlBtn}>
+            {videoMuted ? <VolumeOffIcon size={17} color="#fff" /> : <VolumeOnIcon size={17} color="#fff" />}
+          </Pressable>
+        </View>
+      ) : zoomed ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={t('classifyPhoto.accessibilityResetZoom')}
+          onPress={resetZoom}
+          hitSlop={8}
+          style={styles.resetZoomBtn}>
+          <Text style={styles.resetZoomText}>1×</Text>
+        </Pressable>
+      ) : null}
     </View>
   );
 }
@@ -399,6 +656,40 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(0, 0, 0, 0.001)',
+  },
+  touchAreaZoomed: {
+    overflow: 'hidden',
+  },
+  mediaControls: {
+    position: 'absolute',
+    right: 16,
+    bottom: 14,
+    zIndex: 15,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  mediaControlBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resetZoomBtn: {
+    position: 'absolute',
+    right: 16,
+    bottom: 14,
+    zIndex: 15,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    backgroundColor: 'rgba(0,0,0,0.72)',
+  },
+  resetZoomText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700',
   },
   card: { alignItems: 'center', justifyContent: 'center' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 280 },

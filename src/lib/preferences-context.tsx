@@ -9,7 +9,14 @@ import {
 } from 'react';
 import { useSQLiteContext } from 'expo-sqlite';
 import { getPref, setPref } from '@/lib/db';
-import type { GestureAction, GestureDirection, GestureSettings } from '@/types';
+import { hasSeenCurrentTutorial, markCurrentTutorialSeen } from '@/lib/tutorial';
+import {
+  DEFAULT_SWIPE_SPEED,
+  HIGH_SENSITIVITY_PREF_KEY,
+  SWIPE_SPEED_PREF_KEY,
+  parseSwipeSpeed,
+} from '@/lib/swipe-physics';
+import type { GestureAction, GestureDirection, GestureSettings, SwipeSpeed } from '@/types';
 
 export const DEFAULT_GESTURES: GestureSettings = {
   up: 'album',
@@ -28,6 +35,10 @@ export interface PreferencesState {
   tutorialVisible: boolean;
   setTutorialVisible: (b: boolean) => void;
   openTutorial: () => void;
+  swipeSpeed: SwipeSpeed;
+  updateSwipeSpeed: (speed: SwipeSpeed) => Promise<void>;
+  highSensitivity: boolean;
+  updateHighSensitivity: (value: boolean) => Promise<void>;
 }
 
 const PreferencesContext = createContext<PreferencesState | null>(null);
@@ -38,6 +49,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [confirmBeforeTrash, setConfirmBeforeTrash] = useState(true);
   const [showAllAlbums, setShowAllAlbumsState] = useState(true);
   const [tutorialVisible, setTutorialVisibleState] = useState(false);
+  const [swipeSpeed, setSwipeSpeed] = useState<SwipeSpeed>(DEFAULT_SWIPE_SPEED);
+  const [highSensitivity, setHighSensitivity] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -50,12 +63,16 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         const confirm = (await getPref(db, 'confirmBeforeTrash', 'true')) !== 'false';
         const showAll = (await getPref(db, 'show_all_albums', 'true')) === 'true';
         // 手勢相簿目標由 TargetsProvider.loadTargets 統一讀取，避免啟動偏好載入覆蓋有效性檢查。
-        const seenTut = (await getPref(db, 'has_seen_tutorial', 'false')) === 'true';
+        const seenTut = await hasSeenCurrentTutorial(db);
+        const rawSpeed = await getPref(db, SWIPE_SPEED_PREF_KEY, DEFAULT_SWIPE_SPEED);
+        const highSens = (await getPref(db, HIGH_SENSITIVITY_PREF_KEY, 'false')) === 'true';
 
         if (!active) return;
         setGestureSettings({ up, down, left, right });
         setConfirmBeforeTrash(confirm);
         setShowAllAlbumsState(showAll);
+        setSwipeSpeed(parseSwipeSpeed(rawSpeed));
+        setHighSensitivity(highSens);
         if (!seenTut) {
           setTutorialVisibleState(true);
         }
@@ -100,8 +117,24 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     (b: boolean) => {
       setTutorialVisibleState(b);
       if (!b) {
-        void setPref(db, 'has_seen_tutorial', 'true');
+        void markCurrentTutorialSeen(db);
       }
+    },
+    [db],
+  );
+
+  const updateSwipeSpeed = useCallback(
+    async (speed: SwipeSpeed) => {
+      await setPref(db, SWIPE_SPEED_PREF_KEY, speed);
+      setSwipeSpeed(speed);
+    },
+    [db],
+  );
+
+  const updateHighSensitivity = useCallback(
+    async (value: boolean) => {
+      await setPref(db, HIGH_SENSITIVITY_PREF_KEY, value ? 'true' : 'false');
+      setHighSensitivity(value);
     },
     [db],
   );
@@ -117,6 +150,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       tutorialVisible,
       setTutorialVisible,
       openTutorial,
+      swipeSpeed,
+      updateSwipeSpeed,
+      highSensitivity,
+      updateHighSensitivity,
     }),
     [
       gestureSettings,
@@ -128,6 +165,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       tutorialVisible,
       setTutorialVisible,
       openTutorial,
+      swipeSpeed,
+      updateSwipeSpeed,
+      highSensitivity,
+      updateHighSensitivity,
     ],
   );
 
